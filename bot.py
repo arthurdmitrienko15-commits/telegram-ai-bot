@@ -3811,6 +3811,7 @@ def nb_select_view(uid, li, fi, page):
     kb.row(InlineKeyboardButton("Режим: ✍️ печатать ответ" if mode == "type" else "Режим: 🔘 варианты ответа", callback_data=f"nb:tm:{li}:{fi}:{page}"))
     if k:
         kb.row(InlineKeyboardButton(f"▶️ Начать тест ({k})", callback_data=f"nb:go:{li}:{fi}"))
+        kb.row(InlineKeyboardButton("🧠 Грамматика: слова во временах", callback_data=f"nb:gg:{li}:{fi}"))
     kb.row(InlineKeyboardButton("📚 Назад", callback_data="nb:f" if li < 0 else f"nb:l:{li}"))
     return "\n".join(lines)[:3500], kb
 
@@ -4028,6 +4029,179 @@ def nb_synonym_ok(ans, e):
         except Exception as ex:
             print(f"synonym check ({model}): {ex}")
     return False
+
+
+# ---------------------------------------------------------------- грамматический тест: слова из тетради внутри времён и конструкций
+GRAM_N = 6
+GRAM_PROMPT = (
+    "Ты преподаватель языка «{lang}» для русскоговорящего. Составь РОВНО 6 заданий на грамматику (времена, used to и be used to, "
+    "длительные и страдательные формы, порядок слов и подобное). В КАЖДОМ задании используй слова или выражения из списка ученика, "
+    "подставляя их в предложения и меняя форму по заданию. Список (слово: перевод):\n{words}\n"
+    "Типы и порядок заданий: "
+    "1) choice: выбери форму для пропуска ___ в предложении, 3 варианта, верный один, варианты различаются грамматикой; "
+    "2) translate: русское предложение, которое надо перевести на {lang}, с указанием нужного времени; "
+    "3) explain: в чём разница между двумя похожими конструкциями со словом из списка, ученик объясняет своими словами; "
+    "4) fix: предложение, в котором надо исправить ошибку (по смыслу указан нужный момент во времени); если ошибки нет, ref = «ошибки нет»; "
+    "5) explain: ещё одно различие, например между длительной и страдательной формой; "
+    "6) translate: русское предложение, которое надо перевести двумя способами (разные времена или конструкции). "
+    "Вопросы и инструкции пиши по-русски, примеры на {lang}. В q пиши задание целиком, так, чтобы его можно было прочитать отдельно. "
+    "В ref дай эталонный ответ и короткое объяснение по-русски. Предложения естественные, без выдуманных слов. "
+    'Верни ТОЛЬКО JSON: {{"tasks":[{{"type":"choice|translate|explain|fix","q":"...","options":["...","...","..."],"answer":0,"ref":"..."}}]}}. '
+    "options и answer (номер верного варианта с нуля) только для choice."
+)
+GRAM_CHECK_PROMPT = (
+    "Ты строгий, но справедливый проверяющий упражнений по языку «{lang}». Тебе дают задание, эталон и ответ ученика. "
+    'Верни ТОЛЬКО JSON: {{"verdict":"ok|almost|bad","say":"1-2 коротких предложения по-русски: что верно и что исправить"}}. '
+    "ok: по смыслу и грамматике верно, другая корректная формулировка допустима. almost: смысл верен, но есть мелкая ошибка "
+    "(артикль, опечатка, орфография). bad: неверно. Для заданий типа explain ставь ok, если суть различия понята, даже простыми словами. "
+    "Для задания «переведи двумя способами» оба варианта должны быть верными."
+)
+
+
+def _nb_json(system, user, max_tokens=3000):
+    """Один JSON-ответ от ИИ: перебираем модели, как и везде."""
+    if not client:
+        return None
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": user[:3000]}]
+    for model in NB_MODELS:
+        kw = {"extra_body": {"reasoning_effort": "medium"}} if model.startswith("openai/gpt-oss") else {}
+        try:
+            done = client.chat.completions.create(model=model, temperature=0.4, max_tokens=max_tokens, messages=msgs, **kw)
+            m = re.search(r"\{.*\}", done.choices[0].message.content or "", re.S)
+            if m:
+                return json.loads(m.group(0))
+        except Exception as ex:
+            print(f"Groq gram ({model}): {str(ex)[:110]}")
+    return None
+
+
+def nb_gram_generate(entries):
+    lang = nb_lang(entries[0])
+    words = "\n".join(f"{e['hu']}: {e['ru']}" for e in entries)
+    d = _nb_json(GRAM_PROMPT.format(lang=lang, words=words), "Составь задания.")
+    out = []
+    for t in (d or {}).get("tasks") or []:
+        try:
+            typ, q, ref = str(t["type"]).strip(), str(t["q"]).strip(), str(t.get("ref") or "").strip()
+            if typ not in ("choice", "translate", "explain", "fix") or not q or not ref:
+                continue
+            task = {"type": typ, "q": q, "ref": ref}
+            if typ == "choice":
+                opts = [str(o).strip() for o in t["options"]]
+                ans = int(t["answer"])
+                if len(opts) != 3 or not 0 <= ans < 3 or len(set(opts)) != 3:
+                    continue
+                right = opts[ans]
+                random.shuffle(opts)
+                task["options"], task["ans"] = opts, opts.index(right)
+            out.append(task)
+        except Exception:
+            continue
+    return out[:GRAM_N] if len(out) >= 3 else None
+
+
+def nb_gram_check(g, e_lang, task, answer):
+    d = _nb_json(GRAM_CHECK_PROMPT.format(lang=e_lang), f"Задание: {task['q']}\nЭталон: {task['ref']}\nОтвет ученика: {answer}", 800)
+    if d and d.get("verdict") in ("ok", "almost", "bad"):
+        return d["verdict"], str(d.get("say") or "").strip()
+    return None, ""
+
+
+def nb_gram_start(uid, ids):
+    nb = nb_user(uid)
+    byid = {e["id"]: e for e in nb["items"]}
+    pool = [byid[i] for i in ids if i in byid]
+    if not pool:
+        return False
+    langs = [nb_lang(e) for e in pool]
+    top = max(set(langs), key=langs.count)              # задания на одном языке: берём тот, которого среди выбранных больше
+    pool = [e for e in pool if nb_lang(e) == top]
+    random.shuffle(pool)
+    tasks = nb_gram_generate(pool[:8])
+    if not tasks:
+        return False
+    nb["gt"] = {"tasks": tasks, "i": 0, "marks": [], "fb": None, "ids": list(ids), "lang": nb_lang(pool[0])}
+    save_course()
+    return True
+
+
+def nb_gram_bar(g):
+    n = len(g["tasks"])
+    return "".join(g["marks"] + ["⬜"] * (n - len(g["marks"])))
+
+
+def nb_gram_view(uid):
+    nb = nb_user(uid)
+    g = nb.get("gt")
+    if not g:
+        return nb_home_view(uid)
+    n = len(g["tasks"])
+    kb = InlineKeyboardMarkup()
+    if g.get("fb"):
+        fb = g["fb"]
+        lines = [_md(nb_gram_bar(g)), ""]
+        lines.append(_md(fb.get("said") or "🏳️ Ответ ниже."))
+        if fb.get("ans"):
+            lines.append(_md("Твой ответ: " + fb["ans"]))
+        if fb.get("say"):
+            lines += ["", _md("💬 " + fb["say"])]
+        if fb["v"] != "ok" or fb.get("show_ref"):
+            lines += ["", _md("Эталон: " + fb["ref"])]
+        last = g["i"] >= n
+        kb.row(InlineKeyboardButton("🏁 Итог" if last else "➡️ Дальше", callback_data="nb:gx"))
+        return "\n".join(lines)[:3800], kb
+    if g["i"] >= n:
+        good = sum(1 for m_ in g["marks"] if m_ in ("🟩", "🟨"))
+        lines = [_md("🧠 Грамматика: готово"), "", _md(nb_gram_bar(g)), _md(f"Верно: {good} из {n}")]
+        nb["gt"] = None
+        nb["gram_last"] = g.get("ids") or []
+        save_course()
+        kb.row(InlineKeyboardButton("🔁 Ещё раз (новые задания)", callback_data="nb:gr"))
+        kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        return "\n".join(lines), kb
+    task = g["tasks"][g["i"]]
+    lines = [_md(nb_gram_bar(g)), _md(f"Задание {g['i'] + 1} из {n}"), "", _md(task["q"])]
+    if task["type"] == "choice":
+        for k, o in enumerate(task["options"]):
+            kb.row(InlineKeyboardButton(f"{OPT_ICONS[k % 4]} {o[:56]}", callback_data=f"nb:gm:{k}"))
+    else:
+        lines += ["", _md("(просто отправь ответ сообщением)")]
+    kb.row(InlineKeyboardButton("🤷 Не знаю", callback_data="nb:gk"), InlineKeyboardButton("⏹ Закончить", callback_data="nb:ge"))
+    return "\n".join(lines)[:3800], kb
+
+
+def nb_gram_record(uid, verdict, ans=None, say=""):
+    nb = nb_user(uid)
+    g = nb["gt"]
+    task = g["tasks"][g["i"]]
+    g["marks"].append({"ok": "🟩", "almost": "🟨"}.get(verdict, "🟥"))
+    said = {"ok": "🟩 Верно! " + random.choice(RIGHT_SAY), "almost": "🟨 Почти. Засчитала, но смотри замечание.",
+            "bad": "🟥 Не то. " + random.choice(WRONG_SAY)}[verdict]
+    g["fb"] = {"v": verdict, "said": said, "ans": (ans or "")[:300], "say": say, "ref": task["ref"] if task["type"] != "choice" else task["options"][task["ans"]] + (" — " + task["ref"] if task["ref"] else "")}
+    g["i"] += 1
+    save_course()
+
+
+def nb_gram_typed(uid, chat_id, text):
+    """Идёт грамматический тест и ждёт текстовый ответ: True, если ответ принят."""
+    nb = (U(uid).get("nb") or {})
+    g = nb.get("gt")
+    if not g or g.get("fb") or g["i"] >= len(g["tasks"]) or g["tasks"][g["i"]]["type"] == "choice":
+        return False
+    task = g["tasks"][g["i"]]
+    nb_show(chat_id, _md("⏳ Проверяю ответ…"), None)
+    verdict, say = nb_gram_check(g, g.get("lang") or DEFAULT_LANG, task, text)
+    if verdict is None:                                 # ИИ не ответил: даём эталон и просим оценить себя
+        g["fb"] = {"v": "skip", "ans": text[:300], "ref": task["ref"], "said": "ИИ не смог проверить, сравни с эталоном сам.", "self": True}
+        g["marks"].append("⬜")
+        g["i"] += 1
+        save_course()
+    else:
+        nb_gram_record(uid, verdict, text, say)
+    body, kb = nb_gram_view(uid)
+    nb_show(chat_id, body, kb)
+    return True
+
 
 
 def nb_test_typed(uid, chat_id, text):
@@ -4294,6 +4468,46 @@ def on_nb(call):
             t["i"] += 1
             save_course()
             text, kb = nb_test_view(uid)
+        elif act in ("gg", "gr"):
+            if act == "gg":
+                li, fi = int(p[2]), int(p[3])
+                ids = [e["id"] for e in nb_pool(nb, li, fi) if e["id"] in set(nb.get("tsel") or [])]
+            else:
+                ids = [i for i in (nb.get("gram_last") or []) if any(e["id"] == i for e in nb["items"])]
+            if not ids:
+                bot.answer_callback_query(call.id, "Сначала отметь слова")
+                return
+            nb_show(chat, _md("⏳ Составляю задания из твоих слов… Это займёт несколько секунд."), None)
+            if nb_gram_start(uid, ids):
+                text, kb = nb_gram_view(uid)
+            else:
+                text, kb = _md("Не получилось составить задания. Попробуй ещё раз через минуту."), InlineKeyboardMarkup()
+                kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        elif act == "gm":
+            g = nb.get("gt")
+            if g and not g.get("fb") and g["i"] < len(g["tasks"]) and g["tasks"][g["i"]]["type"] == "choice":
+                task = g["tasks"][g["i"]]
+                k = int(p[2])
+                nb_gram_record(uid, "ok" if k == task["ans"] else "bad", task["options"][k] if 0 <= k < 3 else "")
+            text, kb = nb_gram_view(uid)
+        elif act == "gk":
+            g = nb.get("gt")
+            if g and not g.get("fb") and g["i"] < len(g["tasks"]):
+                nb_gram_record(uid, "bad")
+                g["fb"]["v"], g["fb"]["said"] = "skip", "🏳️ Не знаешь, ничего страшного. Смотри ответ."
+            text, kb = nb_gram_view(uid)
+        elif act == "gx":
+            g = nb.get("gt")
+            if g:
+                g["fb"] = None
+                save_course()
+            text, kb = nb_gram_view(uid)
+        elif act == "ge":
+            g = nb.get("gt")
+            if g:
+                g["i"], g["fb"] = len(g["tasks"]), None
+                g["marks"] += ["⬜"] * (len(g["tasks"]) - len(g["marks"]))
+            text, kb = nb_gram_view(uid)
         elif act == "x":
             t = nb.get("test")
             if t:
@@ -4392,9 +4606,10 @@ def nb_push(uid, now):
     if not (a <= now.hour <= b) or nb.get("push_h") == key:
         return
     idle = time.time() - nb.get("shown_at", 0)
-    if idle < 300 or (nb.get("test") and idle < 1800):     # недоделанный тест старше получаса не считается
+    if idle < 300 or ((nb.get("test") or nb.get("gt")) and idle < 1800):     # недоделанный тест старше получаса не считается
         return
     nb["test"] = None
+    nb["gt"] = None
     pool = [e for e in nb["items"] if e.get("ru") and e.get("hu")]
     if not pool:
         return
@@ -5192,6 +5407,8 @@ def handle_all_messages(message):
     if NB_ON and "verb" not in data:
         if text.startswith("/"):
             nb_next(user_id, message.chat.id)          # любая старая команда ведёт в тетрадь
+        elif nb_gram_typed(user_id, message.chat.id, text):
+            pass
         elif nb_test_typed(user_id, message.chat.id, text):
             pass                                        # идёт тест: текст это ответ, а не новая запись
         else:
