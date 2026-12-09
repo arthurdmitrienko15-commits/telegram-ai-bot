@@ -2774,8 +2774,9 @@ def _tidy_delete(chat_id, mids):
     for mid in mids:
         try:
             bot.delete_message(chat_id, mid)
-        except Exception:
-            pass
+        except Exception as e:
+            if "not found" not in str(e).lower():
+                print(f"Не удалось стереть сообщение {mid}: {str(e)[:120]}")
 
 
 def _tidy_take(chat_id):
@@ -3343,6 +3344,7 @@ def nb_show(chat_id, body, kb=None, header=True):
                 if "not modified" not in str(e):
                     raise
             _prefix.pop(chat_id, None)
+            nb_one_left(chat_id, mid)
             others = [e[0] for e in u["trail"] if e[0] != mid]
             u["trail"] = [e for e in u["trail"] if e[0] == mid]
             _tidy_delete(chat_id, others)
@@ -3351,10 +3353,27 @@ def nb_show(chat_id, body, kb=None, header=True):
         except Exception as e:
             print(f"Не удалось поправить сообщение, шлю новое: {e}")
     try:
-        bot.send_message(chat_id, full, parse_mode="MarkdownV2", reply_markup=kb)
+        sent = bot.send_message(chat_id, full, parse_mode="MarkdownV2", reply_markup=kb)
     except Exception as e:
         print(f"MarkdownV2 не принят, шлю простым текстом: {e}")
-        bot.send_message(chat_id, _plain(full), reply_markup=kb)
+        sent = bot.send_message(chat_id, _plain(full), reply_markup=kb)
+    nb_one_left(chat_id, getattr(sent, "message_id", None))
+
+
+def nb_one_left(chat_id, new_mid):
+    """Страховка «одно сообщение»: ведём список id экранов тетради и стираем все, кроме нового (часовые слова копились без неё)."""
+    nb = U(chat_id).get("nb")
+    if nb is None or not new_mid:
+        return
+    old = [m_ for m_ in (nb.get("mids") or []) if m_ != new_mid]
+    nb["mids"] = [new_mid]
+    if not nb.get("swept2"):                           # один раз стираем хвост уже накопившихся слов и старых экранов
+        nb["swept2"] = True
+        old += [m_ for m_ in range(new_mid - 1, max(0, new_mid - 300), -1) if m_ not in old]
+        threading.Thread(target=lambda: [(_tidy_delete(chat_id, [x]), time.sleep(0.04)) for x in old], daemon=True).start()
+    elif old:
+        _tidy_delete(chat_id, old)
+    save_course()
 
 
 def nb_user(uid):
