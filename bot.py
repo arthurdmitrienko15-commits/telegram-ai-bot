@@ -3546,6 +3546,8 @@ def nb_detail_view(uid, eid, li=-1, page=0):
            InlineKeyboardButton("🔊 Варианты", callback_data=f"nb:av:{eid}") if forms else InlineKeyboardButton("📖 Обновить", callback_data=f"nb:o:{eid}:{li}:{page}"))
     kb.row(InlineKeyboardButton("🔍 Перепроверить", callback_data=f"nb:rc:{eid}"),
            InlineKeyboardButton("🌐 Не тот язык", callback_data=f"nb:lg:{eid}"))
+    kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:ed:{eid}:ru:{li}:{page}"),
+           InlineKeyboardButton("✏️ Изменить слово", callback_data=f"nb:ed:{eid}:hu:{li}:{page}"))
     kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{eid}"))
     kb.row(InlineKeyboardButton("⬅️ К списку" if li >= 0 else "📚 Тетрадь", callback_data=f"nb:ln:{li}:{page}" if li >= 0 else "nb:f"))
     return "\n".join(lines)[:3800], kb
@@ -3595,6 +3597,8 @@ def nb_markup(entry_id=None):
                InlineKeyboardButton("🔊 Послушать", callback_data=f"nb:au:{entry_id}"))
         kb.row(InlineKeyboardButton("🔍 Перепроверить", callback_data=f"nb:rc:{entry_id}"),
                InlineKeyboardButton("🌐 Не тот язык", callback_data=f"nb:lg:{entry_id}"))
+        kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:ed:{entry_id}:ru:-1:0"),
+               InlineKeyboardButton("✏️ Изменить слово", callback_data=f"nb:ed:{entry_id}:hu:-1:0"))
     kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
     if entry_id:
         kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{entry_id}"))
@@ -4053,24 +4057,27 @@ def nb_synonym_ok(ans, e):
 # ---------------------------------------------------------------- грамматический тест: слова из тетради внутри времён и конструкций
 GRAM_N = 6
 GRAM_PROMPT = (
-    "Ты преподаватель языка «{lang}» для русскоговорящего. Составь РОВНО 6 заданий на грамматику (времена, used to и be used to, "
-    "длительные и страдательные формы, порядок слов и подобное). В КАЖДОМ задании используй слова или выражения из списка ученика, "
-    "подставляя их в предложения и меняя форму по заданию. Список (слово: перевод):\n{words}\n"
-    "Типы и порядок заданий: "
-    "1) choice: выбери форму для пропуска ___ в предложении, 3 варианта, верный один, варианты различаются грамматикой; "
-    "2) translate: русское предложение, которое надо перевести на {lang}, с указанием нужного времени; "
-    "3) explain: в чём разница между двумя похожими конструкциями со словом из списка, ученик объясняет своими словами; "
-    "4) fix: предложение, в котором надо исправить ошибку (по смыслу указан нужный момент во времени); если ошибки нет, ref = «ошибки нет»; "
-    "5) explain: ещё одно различие, например между длительной и страдательной формой; "
-    "6) translate: русское предложение, которое надо перевести двумя способами (разные времена или конструкции). "
-    "Вопросы и инструкции пиши по-русски, примеры на {lang}. В q пиши задание целиком, так, чтобы его можно было прочитать отдельно. "
-    "ВАЖНО для заданий translate: русский язык не различает многие времена, поэтому по одному русскому предложению время не угадать. "
-    "Всегда пиши в задании, какое именно время или конструкцию надо использовать (например «Past Simple», «Present Perfect», «used to»), "
-    "а для задания с двумя способами назови оба времени явно (например «дай два варианта: Past Simple и Present Perfect»). "
-    "Если нужно конкретное слово или выражение из списка, назови его в задании («используй come up to»); если не названо, оно не обязательно. "
-    "Для fix и choice давай в задании короткий контекст в скобках (когда происходило действие), чтобы верная форма была однозначной. "
-    "В ref дай эталонный ответ и короткое объяснение по-русски. Предложения естественные, без выдуманных слов. "
-    'Верни ТОЛЬКО JSON: {{"tasks":[{{"type":"choice|translate|explain|fix","q":"...","options":["...","...","..."],"answer":0,"ref":"..."}}]}}. '
+    "Ты помощник по языку «{lang}» для русскоговорящего человека с аутизмом. Составь РОВНО 6 заданий, в которых слова из его списка "
+    "стоят в нужной форме. Список (слово: перевод):\n{words}\n"
+    "ПРАВИЛА, соблюдай строго: "
+    "1) Пиши задание буквально и конкретно: что именно сделать и в каком виде дать ответ (одно предложение или одно слово). Без намёков, метафор и общих вопросов. "
+    "2) НЕ используй названия времён и грамматические термины (никаких Present Simple, Past, Perfect, пассив, герундий и подобного). Вместо них описывай ситуацию простыми словами: "
+    "«это бывает регулярно», «это происходит прямо сейчас», «это случилось вчера и закончилось», «это началось раньше и идёт до сих пор», "
+    "«это уже случилось, и результат виден сейчас». Ученик не знает названий и не должен их угадывать, ему нужно понять по смыслу, какую форму ставить. "
+    "3) В каждом задании прямо назови слово или выражение из списка, которое надо использовать, например «Используй: come up to». Бери только слова из списка. "
+    "4) Не проси объяснять разницу и не задавай абстрактных вопросов. Только действия: выбрать, перевести, вставить, исправить. "
+    "5) Одно задание проверяет одну вещь. "
+    "6) Русское предложение для перевода должно быть однозначным: в скобках напиши, когда происходит действие. "
+    "Типы и порядок: "
+    "1) choice: предложение на {lang} с пропуском ___ и ситуация словами; 3 варианта формы, верный один; "
+    "2) translate: русское предложение с пометкой о времени действия в скобках и словом из списка, которое надо использовать; "
+    "3) fill: предложение на {lang} с пропуском ___, в скобках начальная форма слова и ситуация словами; ответ это одно или два слова; "
+    "4) fix: предложение на {lang} с ошибкой в форме, указана ситуация словами; если ошибки нет, ref = «ошибки нет»; "
+    "5) choice: ещё один вопрос с выбором из трёх, с другой формой; "
+    "6) translate: ещё один перевод с пометкой о времени и словом из списка. "
+    "Инструкции и пометки пиши по-русски, примеры на {lang}. В q пиши задание целиком, чтобы его можно было прочитать отдельно. "
+    "В ref дай верный ответ и 1-2 простых предложения о смысле: почему здесь эта форма, без терминов. Предложения естественные, без выдуманных слов. "
+    'Верни ТОЛЬКО JSON: {{"tasks":[{{"type":"choice|translate|fill|fix","q":"...","options":["...","...","..."],"answer":0,"ref":"..."}}]}}. '
     "options и answer (номер верного варианта с нуля) только для choice."
 )
 GRAM_CHECK_PROMPT = (
@@ -4078,7 +4085,7 @@ GRAM_CHECK_PROMPT = (
     'Верни ТОЛЬКО JSON: {{"verdict":"ok|almost|bad","say":"1-2 коротких предложения по-русски: что верно и что исправить"}}. '
     "ok: по смыслу и грамматике верно, другая корректная формулировка допустима. almost: смысл верен, но есть мелкая ошибка "
     "(артикль, опечатка, орфография). bad: неверно. Для заданий типа explain ставь ok, если суть различия понята, даже простыми словами. "
-    "Для задания «переведи двумя способами» оба варианта должны быть верными. "
+    "Если задание назвало слово или выражение, которое надо использовать, оно должно быть в ответе. Не придирайся к названиям времён: ученик их не знает. "
     "Эталон это лишь ОДИН из допустимых ответов: принимай любой грамматически верный перевод, подходящий по смыслу и по требованиям, "
     "которые прямо названы в задании. Не придирайся к тому, чего в задании не требовали: цифра вместо слова («2» и «two»), синонимы, "
     "порядок слов, выбор времени, если время в задании не указано, и слова из списка ученика, если задание их не называло. "
@@ -4111,7 +4118,7 @@ def nb_gram_generate(entries):
     for t in (d or {}).get("tasks") or []:
         try:
             typ, q, ref = str(t["type"]).strip(), str(t["q"]).strip(), str(t.get("ref") or "").strip()
-            if typ not in ("choice", "translate", "explain", "fix") or not q or not ref:
+            if typ not in ("choice", "translate", "explain", "fix", "fill") or not q or not ref:
                 continue
             task = {"type": typ, "q": q, "ref": ref}
             if typ == "choice":
@@ -4208,6 +4215,28 @@ def nb_gram_record(uid, verdict, ans=None, say=""):
     g["fb"] = {"v": verdict, "said": said, "ans": (ans or "")[:300], "say": say, "ref": task["ref"] if task["type"] != "choice" else task["options"][task["ans"]] + (" — " + task["ref"] if task["ref"] else "")}
     g["i"] += 1
     save_course()
+
+
+def nb_edit_typed(uid, chat_id, text):
+    """Ждём новый перевод или написание слова после «✏️ Изменить»: True, если текст принят как правка."""
+    nb = U(uid).get("nb") or {}
+    ed = nb.get("edit")
+    if not ed:
+        return False
+    e = next((x for x in nb["items"] if x["id"] == ed["id"]), None)
+    nb["edit"] = None
+    if e and text.strip() and not text.startswith("/"):
+        val = text.strip()[:300]
+        if ed["f"] == "ru":
+            e["ru"] = val
+        else:
+            e["hu"] = val
+            e.pop("forms", None)
+        e["mv"] = 1                                     # правку пользователя больше не переписываем «уточнением» значений
+        save_course()
+    body, kb = nb_detail_view(uid, ed["id"], ed.get("li", -1), ed.get("page", 0)) if e else nb_home_view(uid)
+    nb_show(chat_id, body, kb)
+    return True
 
 
 def nb_gram_typed(uid, chat_id, text):
@@ -4320,6 +4349,8 @@ def on_nb(call):
         nb = nb_user(uid)
         nb_sweep(chat, call.message.message_id)
         act = p[1]
+        if act != "ed":
+            nb["edit"] = None                              # ушёл с экрана правки: следующий текст снова обычная запись
         if act == "f":
             text, kb = nb_home_view(uid)
         elif act == "l":
@@ -4511,6 +4542,19 @@ def on_nb(call):
             else:
                 text, kb = _md("Не получилось составить задания. Попробуй ещё раз через минуту."), InlineKeyboardMarkup()
                 kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        elif act == "ed":
+            eid, fld = int(p[2]), p[3]
+            e = next((x for x in nb["items"] if x["id"] == eid), None)
+            if not e:
+                text, kb = nb_home_view(uid)
+            else:
+                nb["edit"] = {"id": eid, "f": fld, "li": int(p[4]), "page": int(p[5])}
+                save_course()
+                what = "перевод" if fld == "ru" else "слово (как оно должно быть записано)"
+                text = "\n".join([_md(f"✏️ Пришли новый {what}."), "", _md(f"Сейчас: {e['ru'] if fld == 'ru' else e['hu']}"), "",
+                                   _md("Просто отправь сообщение, и оно заменит старое.")])
+                kb = InlineKeyboardMarkup()
+                kb.row(InlineKeyboardButton("↩️ Отмена", callback_data=f"nb:o:{eid}:{p[4]}:{p[5]}"))
         elif act == "gm":
             g = nb.get("gt")
             if g and not g.get("fb") and g["i"] < len(g["tasks"]) and g["tasks"][g["i"]]["type"] == "choice":
@@ -4634,10 +4678,11 @@ def nb_push(uid, now):
     if not (a <= now.hour <= b) or nb.get("push_h") == key:
         return
     idle = time.time() - nb.get("shown_at", 0)
-    if idle < 300 or ((nb.get("test") or nb.get("gt")) and idle < 1800):     # недоделанный тест старше получаса не считается
+    if idle < 300 or ((nb.get("test") or nb.get("gt") or nb.get("edit")) and idle < 1800):     # недоделанный тест старше получаса не считается
         return
     nb["test"] = None
     nb["gt"] = None
+    nb["edit"] = None
     pool = [e for e in nb["items"] if e.get("ru") and e.get("hu")]
     if not pool:
         return
@@ -5435,6 +5480,8 @@ def handle_all_messages(message):
     if NB_ON and "verb" not in data:
         if text.startswith("/"):
             nb_next(user_id, message.chat.id)          # любая старая команда ведёт в тетрадь
+        elif nb_edit_typed(user_id, message.chat.id, text):
+            pass
         elif nb_gram_typed(user_id, message.chat.id, text):
             pass
         elif nb_test_typed(user_id, message.chat.id, text):
