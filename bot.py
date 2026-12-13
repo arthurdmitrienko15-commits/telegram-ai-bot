@@ -3295,6 +3295,12 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("🎓 Я выучил", "🎓 I've learned it"), ("🎓 Выученные · {}", "🎓 Learned · {}"), ("🎓 Выучено · слов: {}", "🎓 Learned · words: {}"),
+    ("🎓 Выучено · слов: {} · стр. {}/{}", "🎓 Learned · words: {} · page {}/{}"),
+    ("↩️ Вернуть в тетрадь", "↩️ Back to the notebook"), ("⬅️ К выученным", "⬅️ To learned"),
+    ("🎓 Переехало в выученные", "🎓 Moved to learned"), ("↩️ Вернула в тетрадь", "↩️ Moved back to the notebook"),
+    ("Нажми слово: перевод и кнопка «↩️ Вернуть в тетрадь».", "Tap a word: translation and the “↩️ Back to the notebook” button."),
+    ("Пока пусто. Нажми «🎓 Я выучил» у слова, и оно переедет сюда.", "Nothing here yet. Tap “🎓 I've learned it” on a word and it moves here."),
     ("💡 {}", "💡 {}"), ("🔊 Слово", "🔊 Word"), ("🔍 Перепроверить", "🔍 Recheck"), ("🌐 Не тот язык", "🌐 Wrong language"),
     ("✏️ Изменить перевод", "✏️ Edit translation"), ("✏️ Изменить слово", "✏️ Edit word"), ("🗑 Удалить", "🗑 Delete"),
     ("Варианты пока не загрузились, нажми «📖 Обновить».", "Variations haven't loaded yet, press “📖 Refresh”."),
@@ -3711,8 +3717,15 @@ def nb_detail_view(uid, eid, li=-1, page=0):
            InlineKeyboardButton("🌐 Не тот язык", callback_data=f"nb:lg:{eid}"))
     kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:ed:{eid}:ru:{li}:{page}"),
            InlineKeyboardButton("✏️ Изменить слово", callback_data=f"nb:ed:{eid}:hu:{li}:{page}"))
+    if e.get("learned"):
+        kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{eid}:{page}"))
+    else:
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{eid}:{li}:{page}"))
     kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{eid}"))
-    kb.row(InlineKeyboardButton("⬅️ К списку" if li >= 0 else "📚 Тетрадь", callback_data=f"nb:ln:{li}:{page}" if li >= 0 else "nb:f"))
+    if li == -2:
+        kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data=f"nb:lr:{page}"))
+    else:
+        kb.row(InlineKeyboardButton("⬅️ К списку" if li >= 0 else "📚 Тетрадь", callback_data=f"nb:ln:{li}:{page}" if li >= 0 else "nb:f"))
     return "\n".join(lines)[:3800], kb
 
 
@@ -3732,6 +3745,10 @@ def nb_add_one(uid, text):
     if d and d.get("hu"):
         for old in nb["items"]:
             if _nb_norm(old["hu"]) == _nb_norm(d["hu"]) and nb_lang(old) == d["lang"]:
+                if old.get("learned"):                 # выученное написали снова: возвращаем в тетрадь
+                    old.pop("learned", None)
+                    old.pop("learned_ts", None)
+                    save_course()
                 return dict(old, dup=True)
     pending = d is None
     if d is None:
@@ -3748,9 +3765,19 @@ def nb_add_one(uid, text):
     return e
 
 
+def nb_act(nb):
+    """Записи, которые ещё учим: выученные лежат в отдельной папке."""
+    return [e for e in nb.get("items", []) if not e.get("learned")]
+
+
+def nb_learned_btn(nb):
+    n = len(nb.get("items", [])) - len(nb_act(nb))
+    return InlineKeyboardButton(f"🎓 Выученные · {n}", callback_data="nb:lr:0") if n else None
+
+
 def nb_header(uid):
     nb = U(uid).get("nb") or {}
-    return f"📚 Тетрадь Réka · записей: {len(nb.get('items', []))}"
+    return f"📚 Тетрадь Réka · записей: {len(nb_act(nb))}"
 
 
 def nb_markup(entry_id=None):
@@ -3762,6 +3789,7 @@ def nb_markup(entry_id=None):
                InlineKeyboardButton("🌐 Не тот язык", callback_data=f"nb:lg:{entry_id}"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:ed:{entry_id}:ru:-1:0"),
                InlineKeyboardButton("✏️ Изменить слово", callback_data=f"nb:ed:{entry_id}:hu:-1:0"))
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{entry_id}:-1:0"))
     kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
     if entry_id:
         kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{entry_id}"))
@@ -3828,18 +3856,25 @@ def nb_push_btn(nb):
 
 def nb_home_view(uid):
     nb = nb_user(uid)
-    langs = [l for l in nb["langs"] if any(nb_lang(e) == l for e in nb["items"])]
-    if not nb["items"]:
+    act = nb_act(nb)
+    langs = [l for l in nb["langs"] if any(nb_lang(e) == l for e in act)]
+    if not act:
         kb0 = InlineKeyboardMarkup()
+        lb = nb_learned_btn(nb)
+        if lb:
+            kb0.row(lb)
         kb0.row(nb_ui_btn())
         return _md("📚 Тетрадь пока пустая. Напиши мне любое слово, фразу, место или песню на любом языке, и я положу её на нужную полку."), kb0
     if len(langs) == 1:
         return nb_list_view(uid, nb["langs"].index(langs[0]), 0, single=True)
     kb = InlineKeyboardMarkup()
     for l in langs:
-        n = len([e for e in nb["items"] if nb_lang(e) == l])
+        n = len([e for e in act if nb_lang(e) == l])
         kb.row(InlineKeyboardButton(f"{nb_flag(l)} {l} · {n}", callback_data=f"nb:l:{nb['langs'].index(l)}"))
     kb.row(InlineKeyboardButton("🧪 Тест", callback_data="nb:s:-1:-1"))
+    lb = nb_learned_btn(nb)
+    if lb:
+        kb.row(lb)
     kb.row(nb_push_btn(nb))
     kb.row(nb_ui_btn())
     return _md("📚 Твоя тетрадь. Выбери язык."), kb
@@ -3849,7 +3884,7 @@ def nb_list_view(uid, li, page=0, delete=False, single=False):
     """Все слова языка: каждое слово своей кнопкой, новые сверху. Нажал слово: перевод, варианты и озвучка."""
     nb = nb_user(uid)
     lang = nb["langs"][li] if 0 <= li < len(nb["langs"]) else DEFAULT_LANG
-    items = [e for e in reversed(nb["items"]) if nb_lang(e) == lang]
+    items = [e for e in reversed(nb_act(nb)) if nb_lang(e) == lang]
     pages = max(1, math.ceil(len(items) / PAGE))
     page = min(max(page, 0), pages - 1)
     chunk = items[page * PAGE:(page + 1) * PAGE]
@@ -3887,10 +3922,51 @@ def nb_list_view(uid, li, page=0, delete=False, single=False):
     if chunk:
         kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
                InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:lz:{li}:{page}"))
+    lb = nb_learned_btn(nb)
+    if lb:
+        kb.row(lb)
     if not single and len(nb["langs"]) > 1:
         kb.row(InlineKeyboardButton("⬅️ Языки", callback_data="nb:f"))
     kb.row(nb_push_btn(nb))
     kb.row(nb_ui_btn())
+    return text, kb
+
+
+def nb_learned_view(uid, page=0):
+    """Папка выученных слов: нажал слово, увидел перевод и кнопку «Вернуть в тетрадь»."""
+    nb = nb_user(uid)
+    items = [e for e in reversed(nb["items"]) if e.get("learned")]
+    pages = max(1, math.ceil(len(items) / PAGE))
+    page = min(max(page, 0), pages - 1)
+    chunk = items[page * PAGE:(page + 1) * PAGE]
+    head = f"🎓 Выучено · слов: {len(items)}" + (f" · стр. {page + 1}/{pages}" if pages > 1 else "")
+    hint = "Нажми слово: перевод и кнопка «↩️ Вернуть в тетрадь»." if chunk else "Пока пусто. Нажми «🎓 Я выучил» у слова, и оно переедет сюда."
+    text = _md(head) + "\n" + _md(hint)
+    kb = InlineKeyboardMarkup()
+    row = []
+    for e in chunk:
+        label = f"{nb_flag(nb_lang(e))} {e['hu']}"[:40]
+        btn = InlineKeyboardButton(label, callback_data=f"nb:o:{e['id']}:-2:{page}")
+        if len(label) <= 18:
+            row.append(btn)
+            if len(row) == 2:
+                kb.row(*row)
+                row = []
+        else:
+            if row:
+                kb.row(*row)
+                row = []
+            kb.row(btn)
+    if row:
+        kb.row(*row)
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("◀️", callback_data=f"nb:lr:{page - 1}"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("▶️", callback_data=f"nb:lr:{page + 1}"))
+    if nav:
+        kb.row(*nav)
+    kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
     return text, kb
 
 
@@ -3971,7 +4047,7 @@ def nb_pool(nb, li, fi):
     """Слова, из которых можно выбирать: у которых есть перевод; в рамках языка и полки, если они заданы."""
     lang = nb["langs"][li] if 0 <= li < len(nb["langs"]) else None
     out = []
-    for e in nb["items"]:
+    for e in nb_act(nb):
         if not e.get("ru"):
             continue
         if lang and nb_lang(e) != lang:
@@ -4151,9 +4227,10 @@ def nb_test_view(uid):
         kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:x"))
         if fe:
             kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{fe['id']}"))
+            kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь" if fe.get("learned") else "🎓 Я выучил", callback_data=f"nb:lt:{fe['id']}"))
         return "\n".join(lines)[:3500], kb
-    while t and t["i"] < len(t["ids"]) and t["ids"][t["i"]] not in byid:
-        t["i"] += 1                                   # слово удалили посреди теста
+    while t and t["i"] < len(t["ids"]) and (t["ids"][t["i"]] not in byid or byid[t["ids"][t["i"]]].get("learned")):
+        t["i"] += 1                                   # слово удалили или отметили выученным посреди теста
     if not t or t["i"] >= len(t["ids"]):
         ok_n, bad = len(t["ok"]) if t else 0, [byid[i] for i in (t["bad"] if t else []) if i in byid]
         total = ok_n + len(bad)
@@ -4795,6 +4872,40 @@ def on_nb(call):
                 kb.row(InlineKeyboardButton("↩️ Отмена", callback_data="nb:ec"))
         elif act == "ec":
             text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
+        elif act in ("lm", "lu", "lt"):                    # выучил / вернуть в тетрадь
+            eid = int(p[2])
+            e = next((x for x in nb["items"] if x["id"] == eid), None)
+            if not e:
+                text, kb = nb_home_view(uid)
+            else:
+                if act == "lm" or (act == "lt" and not e.get("learned")):
+                    e["learned"] = True
+                    e["learned_ts"] = budapest_now().isoformat()
+                    msg_t = "🎓 Переехало в выученные"
+                else:
+                    e.pop("learned", None)
+                    e.pop("learned_ts", None)
+                    msg_t = "↩️ Вернула в тетрадь"
+                save_course()
+                try:
+                    _aq(call.id, msg_t)
+                except Exception:
+                    pass
+                if act == "lt":
+                    text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
+                elif act == "lu":
+                    text, kb = nb_learned_view(uid, int(p[3]) if len(p) > 3 else 0)
+                    if not any(x.get("learned") for x in nb["items"]):
+                        text, kb = nb_home_view(uid)
+                else:
+                    li = int(p[3]) if len(p) > 3 else -1
+                    lang = nb["langs"][li] if 0 <= li < len(nb["langs"]) else None
+                    if lang and any(nb_lang(x) == lang for x in nb_act(nb)):
+                        text, kb = nb_list_view(uid, li, int(p[4]) if len(p) > 4 else 0)
+                    else:
+                        text, kb = nb_home_view(uid)
+        elif act == "lr":
+            text, kb = nb_learned_view(uid, int(p[2]) if len(p) > 2 else 0)
         elif act == "ul":
             text, kb = nb_lang_pick_view()
             nb_show(chat, text, kb, header=False)
@@ -4969,7 +5080,7 @@ def nb_push(uid, now):
     nb["test"] = None
     nb["gt"] = None
     nb["edit"] = None
-    pool = [e for e in nb["items"] if e.get("ru") and e.get("hu")]
+    pool = [e for e in nb_act(nb) if e.get("ru") and e.get("hu")]
     if not pool:
         return
     pool.sort(key=lambda e: e.get("ps", 0))
