@@ -1653,6 +1653,14 @@ def cmd_start(message):
 
     current_lang = active_trainings.get(user_id, {}).get("lang")
 
+    if NB_ON and current_lang not in LANGUAGES:
+        if U(user_id).get("nb") and U(user_id)["nb"].get("items"):       # тетрадь уже есть (users.json потерялся): остаёмся на русском
+            active_trainings[user_id] = {"lang": "ru", "step": 0, "recent": []}
+            save_users()
+            current_lang = "ru"
+        else:
+            nb_start(user_id, message.chat.id)                            # первое сообщение: выбор языка по-английски
+            return
     if NB_ON and current_lang in LANGUAGES:
         new_state(user_id, current_lang)
         nb_start(user_id, message.chat.id)
@@ -3280,8 +3288,158 @@ def _nb_norm(w):
     return re.sub(r"[^\w]", "", (w or "").lower())
 
 
+# ---------------------------------------------------------------- язык интерфейса (ru / en)
+_ui = threading.local()
+LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "English", "Испанский": "Spanish", "Немецкий": "German", "Французский": "French",
+                "Итальянский": "Italian", "Португальский": "Portuguese", "Польский": "Polish", "Чешский": "Czech", "Румынский": "Romanian",
+                "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
+# {} в строке это место для подставляемого значения (число, слово, имя языка)
+EN_UI = [
+    ("💡 {}", "💡 {}"), ("🔊 Слово", "🔊 Word"), ("🔍 Перепроверить", "🔍 Recheck"), ("🌐 Не тот язык", "🌐 Wrong language"),
+    ("✏️ Изменить перевод", "✏️ Edit translation"), ("✏️ Изменить слово", "✏️ Edit word"), ("🗑 Удалить", "🗑 Delete"),
+    ("Варианты пока не загрузились, нажми «📖 Обновить».", "Variations haven't loaded yet, press “📖 Refresh”."),
+    ("🔊 Варианты", "🔊 Variations"), ("📖 Обновить", "📖 Refresh"), ("⬅️ К списку", "⬅️ To the list"), ("📚 Тетрадь", "📚 Notebook"),
+    ("Варианты:", "Variations:"), ("📚 Тетрадь Réka · записей: {}", "📚 Réka Notebook · entries: {}"), ("📖 Варианты", "📖 Variations"),
+    ("🔊 Послушать", "🔊 Listen"), ("📝 Уже есть в тетради · {}", "📝 Already in the notebook · {}"), ("📝 Записала · {}", "📝 Saved · {}"),
+    ("⚠️ Перевести не вышло: {}. Запись сохранена, попробую ещё раз.", "⚠️ Translation failed: {}. The entry is saved, I'll try again."),
+    ("ИИ не ответил", "the AI didn't respond"),
+    ("Не поняла, что тут сохранить. Пришли слово, фразу, место или песню, на любом языке.", "I couldn't tell what to save here. Send a word, a phrase, a place or a song, in any language."),
+    ("📝 Записала {}:", "📝 Saved {}:"), ("🔔 Слово каждый час: вкл", "🔔 Word every hour: on"), ("🔕 Слово каждый час: выкл", "🔕 Word every hour: off"),
+    ("🧪 Тест", "🧪 Test"), ("📚 Твоя тетрадь. Выбери язык.", "📚 Your notebook. Choose a language."),
+    ("📚 Тетрадь пока пустая. Напиши мне любое слово, фразу, место или песню на любом языке, и я положу её на нужную полку.",
+     "📚 The notebook is empty for now. Write me any word, phrase, place or song in any language and I'll put it on the right shelf."),
+    ("{} · слов: {}", "{} · words: {}"), ("{} · слов: {} · стр. {}/{}", "{} · words: {} · page {}/{}"),
+    ("Нажми слово, чтобы удалить.", "Tap a word to delete it."), ("Нажми слово: перевод, варианты и озвучка.", "Tap a word: translation, variations and audio."),
+    ("✅ Готово", "✅ Done"), ("⬅️ Языки", "⬅️ Languages"), ("📚 Назад", "📚 Back"), ("🗑 Удалить слова", "🗑 Delete words"), ("все слова", "all words"),
+    ("🧪 Тест: выбери слова ({})", "🧪 Test: choose words ({})"), ("Выбрано: {} из {}. Нажимай на слова, чтобы отметить.", "Selected: {} of {}. Tap words to mark them."),
+    ("Тут пока нет слов с переводом.", "No words with a translation here yet."), ("☑️ Все", "☑️ All"), ("⬜ Сбросить", "⬜ Clear"),
+    ("Режим: ✍️ печатать ответ", "Mode: ✍️ type the answer"), ("Режим: 🔘 варианты ответа", "Mode: 🔘 multiple choice"),
+    ("▶️ Начать тест ({})", "▶️ Start test ({})"), ("🧠 Грамматика: слова во временах", "🧠 Grammar: your words in sentences"),
+    ("слов: {}, букв: {}", "words: {}, letters: {}"), ("Сто процентов. Подозреваю, ты подглядывал 🤨", "A hundred percent. I suspect you peeked 🤨"),
+    ("Крепко. Так и держи 💪", "Solid. Keep it up 💪"), ("Середнячок. Но пересдача решает всё.", "Average. But a retake fixes everything."),
+    ("Ну, зато есть куда расти. Пересдавай.", "Well, at least there's room to grow. Retake it."), ("🧪 Готово: {} из {}", "🧪 Done: {} of {}"),
+    ("Вопрос {} из {}", "Question {} of {}"), ("Вопрос {} из {} · 🔥 {}", "Question {} of {} · 🔥 {}"),
+    ("✅ Знал", "✅ Knew it"), ("❌ Не знал", "❌ Didn't know"), ("⏹ Закончить", "⏹ Finish"),
+    ("🟩 Тоже подходит! Засчитала. В тетради записано иначе, смотри ниже.", "🟩 That works too! Counted. The notebook has it differently, see below."),
+    ("Твой ответ: {}", "Your answer: {}"), ("🏁 Результат", "🏁 Result"), ("➡️ Дальше", "➡️ Next"), ("🎯 Только ошибки", "🎯 Mistakes only"),
+    ("🔁 Пересдать", "🔁 Retake"), ("Напиши это на языке: {} {}", "Write this in: {} {}"), ("(просто отправь сообщением)", "(just send it as a message)"),
+    ("🔊 Послушай голосовое и напиши то, что услышишь", "🔊 Listen to the voice message and write what you hear"),
+    ("💡 Подсказка", "💡 Hint"), ("🏳️ Показать ответ", "🏳️ Show answer"), ("🤷 Не помню", "🤷 I don't remember"), ("🔊 Послушать ещё раз", "🔊 Listen again"),
+    ("Вспомни перевод, потом нажми на скрытый текст и отметь, знал ли.", "Recall the translation, then tap the hidden text and mark whether you knew it."),
+    ("🟩 Почти! Засчитала, но проверь написание.", "🟩 Almost! Counted, but check the spelling."), ("Ошибки:", "Mistakes:"),
+    ("Ну, и что это значит?", "So, what does this mean?"), ("Как это будет на самом деле?", "How would this actually be said?"),
+    ("🟩 Верно! {}", "🟩 Correct! {}"), ("🟥 Не то. {}", "🟥 Not it. {}"), ("🔥 Серия: {}", "🔥 Streak: {}"),
+    ("Задание {} из {}", "Task {} of {}"), ("↩️ Назад к вопросу", "↩️ Back to the question"), ("🧠 Грамматика: готово", "🧠 Grammar: done"),
+    ("Верно: {} из {}", "Correct: {} of {}"), ("🔁 Ещё раз (новые задания)", "🔁 Again (new tasks)"),
+    ("(просто отправь ответ сообщением)", "(just send your answer as a message)"), ("💡 Подсказка: перевод", "💡 Hint: translation"),
+    ("🏳️ Ответ ниже.", "🏳️ The answer is below."), ("🏁 Итог", "🏁 Summary"), ("💡 Перевод: {}", "💡 Translation: {}"), ("Эталон: {}", "Answer: {}"),
+    ("📌 Слово из тетради: ", "📌 Word from the notebook: "), ("🟨 Почти. Засчитала, но смотри замечание.", "🟨 Almost. Counted, but see the note."),
+    ("⏳ Проверяю ответ…", "⏳ Checking your answer…"), ("ИИ не смог проверить, сравни с эталоном сам.", "The AI couldn't check this, compare with the answer yourself."),
+    ("Привет! Это Réka. Я твоя умная тетрадь для языков. Пиши мне любое слово, фразу, место или песню, которые встретил: на венгерском, английском, испанском, по-русски, как угодно. Я переведу и положу на нужную полку. Ничего учить и сдавать не надо.",
+     "Hi! I'm Réka, your smart notebook for languages. Send me any word, phrase, place or song you come across, in any language. I'll translate it and put it on the right shelf. Nothing to study or hand in."),
+    ("Секунду…", "One moment…"), ("Не получилось озвучить, попробуй позже", "Couldn't voice it, try later"),
+    ("Слово каждый час: включено", "Word every hour: on"), ("Напоминания выключены", "Reminders are off"), ("🌐 На каком языке «{}»?", "🌐 Which language is “{}”?"),
+    ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
+    ("⏳ Составляю задания из твоих слов… Это займёт несколько секунд.", "⏳ Building tasks from your words… This takes a few seconds."),
+    ("Не получилось составить задания. Попробуй ещё раз через минуту.", "Couldn't build the tasks. Try again in a minute."),
+    ("перевод", "translation"), ("слово (как оно должно быть записано)", "word (as it should be written)"),
+    ("↩️ Отмена", "↩️ Cancel"), ("✏️ Пришли новый {}.", "✏️ Send the new {}."), ("Сейчас: {}", "Now: {}"),
+    ("Просто отправь сообщение, и оно заменит старое.", "Just send a message and it will replace the old one."),
+    ("🏳️ Не знаешь, ничего страшного. Смотри ответ.", "🏳️ Don't know? No worries. See the answer."), ("🗑 Удалила.", "🗑 Deleted."),
+    ("🔔 Слово из тетради", "🔔 Word from the notebook"), ("📖 Подробнее", "📖 Details"), ("🔕 Выключить", "🔕 Turn off"),
+    # реплики теста
+    ("Угадал. Или знал. Не будем уточнять.", "Guessed it. Or knew it. Let's not ask."), ("Вот так бы всегда.", "Always like this, please."),
+    ("Подозрительно хорошо.", "Suspiciously good."), ("Принято. Продолжай, пока везёт.", "Accepted. Keep going while you're lucky."),
+    ("Мозг: проснулся. Надолго ли?", "Brain: awake. For how long?"), ("Этого я от тебя не ждала. Приятно.", "I didn't expect this from you. Nice."),
+    ("Верно. Я даже немного горжусь.", "Correct. I'm even a little proud."), ("Смелый выбор. Неправильный, но смелый.", "Bold choice. Wrong, but bold."),
+    ("Ну… красиво мимо.", "Well… beautifully off."), ("Нет. Но уверенность была на пять.", "No. But the confidence was a five out of five."),
+    ("Это было близко. Нет, не было.", "That was close. No, it wasn't."), ("Запомни это лицо ошибки.", "Remember this face of error."),
+    ("Даже мой кот ответил бы лучше.", "Even my cat would answer better."), ("Я записала. Мы к этому вернёмся.", "I wrote it down. We'll come back to it."),
+]
+def _make_table(pairs):
+    exact = {ru: t for ru, t in pairs if "{}" not in ru}
+    tpl = sorted(((re.compile(re.escape(ru).replace(r"\{\}", "(.+?)"), re.S), t) for ru, t in pairs if "{}" in ru), key=lambda x: -len(x[0].pattern))
+    return exact, tpl
+
+
+_TABLES = {"en": _make_table(EN_UI)}
+_LN_RE = re.compile(r"\b(" + "|".join(LANGNAMES_EN) + r")\b")
+I18N_FILE = os.path.join(DATA_DIR, "i18n.json")
+
+
+def _tr(s):
+    """Строка интерфейса на язык пользователя. Сопоставляется целиком, поэтому слова пользователя не задеваются."""
+    lang = getattr(_ui, "lang", "ru")
+    if lang == "ru" or not isinstance(s, str) or not re.search("[А-Яа-яЁё]", s):
+        return s
+    exact, tpl = _TABLES.get(lang) or _TABLES["en"]
+    if s in exact:
+        return exact[s]
+    for rx, t in tpl:
+        m_ = rx.fullmatch(s)
+        if m_:
+            return t.format(*[_tr(g) for g in m_.groups()])
+    return _LN_RE.sub(lambda m_: LANGNAMES_EN[m_.group(1)], s)
+
+
+def ui_ensure(code):
+    """Таблица интерфейса для языка: русский и английский встроены, остальные переводит ИИ один раз и кладёт в файл. Не вышло: английский."""
+    if code in ("ru", "en") or code in _TABLES:
+        return
+    cache = {}
+    try:
+        with open(I18N_FILE, encoding="utf-8") as f:
+            cache = json.load(f)
+    except Exception:
+        pass
+    if code in cache:
+        _TABLES[code] = _make_table([tuple(p) for p in cache[code]])
+        return
+    name = re.sub(r"^\W+", "", (LANGUAGES.get(code) or {}).get("name", code)).strip()
+    pairs = []
+    for i in range(0, len(EN_UI), 30):
+        chunk = EN_UI[i:i + 30]
+        d = _nb_json("Translate these app interface strings from English into " + name + ". Keep every emoji and every {} placeholder exactly as in the source "
+                     "(same count, same order). Keep the tone short, friendly and a little dry. Return ONLY JSON: {\"1\": \"translation\", \"2\": ...} with the same numbers.",
+                     json.dumps({str(k + 1): en for k, (ru, en) in enumerate(chunk)}, ensure_ascii=False), 4000) or {}
+        for k, (ru, en) in enumerate(chunk):
+            t = str(d.get(str(k + 1)) or "").strip()
+            pairs.append((ru, t if t and t.count("{}") == en.count("{}") else en))
+    if sum(1 for (ru, t), (_, en) in zip(pairs, EN_UI) if t != en) < len(pairs) // 3:
+        return                                          # ИИ почти не ответил: остаёмся на английском и пробуем в следующий раз
+    _TABLES[code] = _make_table(pairs)
+    cache[code] = pairs
+    try:
+        with open(I18N_FILE, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+    except Exception as ex:
+        print(f"Не удалось сохранить i18n.json: {ex}")
+
+
+def _tr_kb(kb):
+    """Подписи кнопок на язык пользователя."""
+    if kb is not None and getattr(_ui, "lang", "ru") != "ru":
+        for row in getattr(kb, "keyboard", None) or []:
+            for b in row:
+                b.text = _tr(b.text)
+    return kb
+
+
+def _aq(call_id, text=None, **kw):
+    """answer_callback_query с переводом короткого сообщения."""
+    return bot.answer_callback_query(call_id, _tr(text) if text else text, **kw)
+
+
+def _ui_note():
+    lang = getattr(_ui, "lang", "ru")
+    if lang == "ru":
+        return ""
+    name = re.sub(r"^\W+", "", (LANGUAGES.get(lang) or {}).get("name", "English")).strip()
+    return f" Write the scenes, instructions, hints (q, tr) and explanations (ref, say) in {name}, not Russian."
+
+
 def _md(s):
-    return escape_markdown_v2(s)
+    return escape_markdown_v2(_tr(s))
 
 
 def _plain(md):
@@ -3325,6 +3483,8 @@ def nb_show(chat_id, body, kb=None, header=True):
     u = U(chat_id)
     if u.get("nb") is not None:
         u["nb"]["shown_at"] = time.time()
+        _ui.lang = u["nb"].get("ui") or "ru"
+    kb = _tr_kb(kb)
     full = body if (NB_IMAGE or not header) else _md(nb_header(chat_id)) + "\n\n" + body
     mine = [e for e in u["trail"] if e[2] not in ("user", "voice")]
     if mine and mine[-1][2] == "screen" and not NB_IMAGE:
@@ -3390,6 +3550,9 @@ def nb_user(uid):
         changed = True
     nb = u["nb"]
     nb.setdefault("langs", [])
+    if nb.get("ui") is None and nb["items"]:
+        nb["ui"], changed = "ru", True                  # у тех, кто уже пользуется тетрадью, ничего не меняется: интерфейс остаётся русским
+    _ui.lang = nb.get("ui") or "ru"
     for e in nb["items"]:
         if nb_lang(e) not in nb["langs"]:
             nb["langs"].append(nb_lang(e))
@@ -3645,6 +3808,19 @@ def nb_add(uid, chat_id, text, mid=None):
     nb_show(chat_id, "\n".join(lines), nb_markup())
 
 
+def nb_ui_btn():
+    return InlineKeyboardButton("🌐 Language / Язык", callback_data="nb:ul")
+
+
+def nb_lang_pick_view(first=False):
+    """Выбор языка интерфейса. При первом запуске текст на английском."""
+    kb = InlineKeyboardMarkup()
+    codes = list(LANGUAGES)
+    for i in range(0, len(codes), 2):
+        kb.row(*[InlineKeyboardButton(LANGUAGES[c]["name"], callback_data=f"nb:uc:{c}") for c in codes[i:i + 2]])
+    return "🌐 Choose your interface language", kb
+
+
 def nb_push_btn(nb):
     on = nb.get("push") is not False
     return InlineKeyboardButton("🔔 Слово каждый час: вкл" if on else "🔕 Слово каждый час: выкл", callback_data="nb:pz")
@@ -3654,7 +3830,9 @@ def nb_home_view(uid):
     nb = nb_user(uid)
     langs = [l for l in nb["langs"] if any(nb_lang(e) == l for e in nb["items"])]
     if not nb["items"]:
-        return _md("📚 Тетрадь пока пустая. Напиши мне любое слово, фразу, место или песню на любом языке, и я положу её на нужную полку."), InlineKeyboardMarkup()
+        kb0 = InlineKeyboardMarkup()
+        kb0.row(nb_ui_btn())
+        return _md("📚 Тетрадь пока пустая. Напиши мне любое слово, фразу, место или песню на любом языке, и я положу её на нужную полку."), kb0
     if len(langs) == 1:
         return nb_list_view(uid, nb["langs"].index(langs[0]), 0, single=True)
     kb = InlineKeyboardMarkup()
@@ -3663,6 +3841,7 @@ def nb_home_view(uid):
         kb.row(InlineKeyboardButton(f"{nb_flag(l)} {l} · {n}", callback_data=f"nb:l:{nb['langs'].index(l)}"))
     kb.row(InlineKeyboardButton("🧪 Тест", callback_data="nb:s:-1:-1"))
     kb.row(nb_push_btn(nb))
+    kb.row(nb_ui_btn())
     return _md("📚 Твоя тетрадь. Выбери язык."), kb
 
 
@@ -3711,6 +3890,7 @@ def nb_list_view(uid, li, page=0, delete=False, single=False):
     if not single and len(nb["langs"]) > 1:
         kb.row(InlineKeyboardButton("⬅️ Языки", callback_data="nb:f"))
     kb.row(nb_push_btn(nb))
+    kb.row(nb_ui_btn())
     return text, kb
 
 
@@ -4126,7 +4306,7 @@ def _nb_json(system, user, max_tokens=3000):
 def nb_gram_generate(entries):
     lang = nb_lang(entries[0])
     words = "\n".join(f"{e['hu']}: {e['ru']}" for e in entries)
-    d = _nb_json(GRAM_PROMPT.format(lang=lang, words=words), "Составь задания.")
+    d = _nb_json(GRAM_PROMPT.format(lang=lang, words=words) + _ui_note(), "Составь задания.")
     out = []
     for t in (d or {}).get("tasks") or []:
         try:
@@ -4153,7 +4333,7 @@ def nb_gram_generate(entries):
 
 
 def nb_gram_check(g, e_lang, task, answer):
-    d = _nb_json(GRAM_CHECK_PROMPT.format(lang=e_lang), f"Задание: {task['q']}\nЭталон: {task['ref']}\nОтвет ученика: {answer}", 800)
+    d = _nb_json(GRAM_CHECK_PROMPT.format(lang=e_lang) + _ui_note(), f"Задание: {task['q']}\nЭталон: {task['ref']}\nОтвет ученика: {answer}", 800)
     if d and d.get("verdict") in ("ok", "almost", "bad"):
         return d["verdict"], str(d.get("say") or "").strip()
     return None, ""
@@ -4287,6 +4467,7 @@ def nb_gram_typed(uid, chat_id, text):
     if not g or g.get("fb") or g["i"] >= len(g["tasks"]) or g["tasks"][g["i"]]["type"] == "choice":
         return False
     task = g["tasks"][g["i"]]
+    nb_user(uid)
     nb_show(chat_id, _md("⏳ Проверяю ответ…"), None)
     verdict, say = nb_gram_check(g, g.get("lang") or DEFAULT_LANG, task, text)
     if verdict is None:                                 # ИИ не ответил: даём эталон и просим оценить себя
@@ -4358,17 +4539,26 @@ def cmd_tetrad(message):
     nb_show(message.chat.id, text, kb)
 
 
+def nb_ask_lang(uid, chat_id):
+    """Первое сообщение нового пользователя: выбор языка интерфейса (по-английски)."""
+    text, kb = nb_lang_pick_view(True)
+    nb_show(chat_id, text, kb, header=False)
+
+
 def nb_start(uid, chat_id):
     nb = nb_user(uid)
+    if nb.get("ui") is None:
+        nb_ask_lang(uid, chat_id)
+        return
     if nb["items"]:
         text, kb = nb_home_view(uid)
         nb_show(chat_id, text, kb)
         return
-    _prefix[chat_id] = ("Привет! Это Réka. Я твоя умная тетрадь для языков. Пиши мне любое слово, фразу, место или песню, "
+    _prefix[chat_id] = _tr("Привет! Это Réka. Я твоя умная тетрадь для языков. Пиши мне любое слово, фразу, место или песню, "
                         "которые встретил: на венгерском, английском, испанском, по-русски, как угодно. Я переведу и положу на нужную "
                         "полку. Ничего учить и сдавать не надо.")
     text, kb = nb_home_view(uid)
-    bot.send_message(chat_id, text, parse_mode="MarkdownV2", reply_markup=kb)
+    bot.send_message(chat_id, text, parse_mode="MarkdownV2", reply_markup=_tr_kb(kb))
 
 
 def nb_next(uid, chat_id):
@@ -4380,6 +4570,7 @@ def nb_next(uid, chat_id):
 def on_nb(call):
     uid = call.from_user.id
     chat = call.message.chat.id
+    _ui.lang = "ru"
     try:
         bot.answer_callback_query(call.id)
     except Exception:
@@ -4413,7 +4604,7 @@ def on_nb(call):
             text, kb = nb_list_view(uid, int(p[2]), 0, delete=(act == "z"))
         elif act == "o":
             try:
-                bot.answer_callback_query(call.id, "Секунду…")
+                _aq(call.id, "Секунду…")
             except Exception:
                 pass
             text, kb = nb_detail_view(uid, int(p[2]), int(p[3]), int(p[4]))
@@ -4434,18 +4625,18 @@ def on_nb(call):
             e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
             if e and e.get("forms"):
                 if not send_speech(chat, ". ".join(f["t"] for f in e["forms"]), voice_for(nb_lang(e))):
-                    bot.answer_callback_query(call.id, "Не получилось озвучить, попробуй позже")
+                    _aq(call.id, "Не получилось озвучить, попробуй позже")
             return
         elif act == "pz":
             nb["push"] = nb.get("push") is False
             save_course()
-            bot.answer_callback_query(call.id, "Слово каждый час: включено" if nb["push"] else "Напоминания выключены")
+            _aq(call.id, "Слово каждый час: включено" if nb["push"] else "Напоминания выключены")
             text, kb = nb_home_view(uid)
         elif act == "au":
             e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
             if e and e.get("hu"):
                 if not send_speech(chat, e["hu"], voice_for(nb_lang(e))):
-                    bot.answer_callback_query(call.id, "Не получилось озвучить, попробуй позже")
+                    _aq(call.id, "Не получилось озвучить, попробуй позже")
             return
         elif act == "lg":
             eid = int(p[2])
@@ -4519,7 +4710,7 @@ def on_nb(call):
             li, fi = int(p[2]), int(p[3])
             ids = [e["id"] for e in nb_pool(nb, li, fi) if e["id"] in set(nb.get("tsel") or [])]
             if not ids:
-                bot.answer_callback_query(call.id, "Сначала отметь слова")
+                _aq(call.id, "Сначала отметь слова")
                 return
             nb_test_start(uid, ids)
             text, kb = nb_test_view(uid)
@@ -4575,7 +4766,7 @@ def on_nb(call):
             else:
                 ids = [i for i in (nb.get("gram_last") or []) if any(e["id"] == i for e in nb["items"])]
             if not ids:
-                bot.answer_callback_query(call.id, "Сначала отметь слова")
+                _aq(call.id, "Сначала отметь слова")
                 return
             nb_show(chat, _md("⏳ Составляю задания из твоих слов… Это займёт несколько секунд."), None)
             if nb_gram_start(uid, ids):
@@ -4583,6 +4774,26 @@ def on_nb(call):
             else:
                 text, kb = _md("Не получилось составить задания. Попробуй ещё раз через минуту."), InlineKeyboardMarkup()
                 kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        elif act == "ul":
+            text, kb = nb_lang_pick_view()
+            nb_show(chat, text, kb, header=False)
+            return
+        elif act == "uc":
+            first = nb.get("ui") is None
+            code = p[2] if p[2] in LANGUAGES else "en"
+            if code not in ("ru", "en") and code not in _TABLES:
+                _ui.lang = "en"
+                nb_show(chat, _md("⏳ One moment…"), None, header=False)
+                ui_ensure(code)
+            nb["ui"] = code
+            _ui.lang = code
+            active_trainings.setdefault(uid, {"lang": code, "step": 0, "recent": []})["lang"] = code
+            save_users()
+            save_course()
+            if first and not nb["items"]:
+                nb_start(uid, chat)
+                return
+            text, kb = nb_home_view(uid)
         elif act == "ed":
             eid, fld = int(p[2]), p[3]
             e = next((x for x in nb["items"] if x["id"] == eid), None)
@@ -5468,6 +5679,7 @@ def scheduler_tick(now):
         except ValueError:
             pass
     for uid in sorted(known):
+        _ui.lang = "ru"
         try:
             tick_user(uid, now)
         except Exception as e:
@@ -5493,8 +5705,16 @@ def handle_all_messages(message):
     user_id = message.from_user.id
     all_users.add(user_id)
     text = message.text.strip()
+    _ui.lang = "ru"
 
     # --- выбор языка
+    if NB_ON and (user_id not in active_trainings or active_trainings[user_id].get("lang") is None):
+        if U(user_id).get("nb") and U(user_id)["nb"].get("items"):
+            active_trainings[user_id] = {"lang": "ru", "step": 0, "recent": []}
+            save_users()
+        else:
+            nb_start(user_id, message.chat.id)                            # нового пользователя сначала просим выбрать язык
+            return
     if (
         user_id not in active_trainings
         or active_trainings[user_id].get("lang") is None
@@ -5534,6 +5754,8 @@ def handle_all_messages(message):
     if NB_ON and "verb" not in data:
         if text.startswith("/"):
             nb_next(user_id, message.chat.id)          # любая старая команда ведёт в тетрадь
+        elif nb_user(user_id).get("ui") is None:
+            nb_ask_lang(user_id, message.chat.id)          # новый пользователь пишет раньше, чем выбрал язык
         elif nb_edit_typed(user_id, message.chat.id, text):
             pass
         elif nb_gram_typed(user_id, message.chat.id, text):
@@ -5623,7 +5845,8 @@ def handle_all_messages(message):
 try:   # меню команд (кнопка «/» рядом с полем ввода)
     from telebot.types import BotCommand
     if NB_ON:
-        bot.set_my_commands([BotCommand("tetrad", "📚 Тетрадь")])
+        bot.set_my_commands([BotCommand("tetrad", "📚 Notebook")])
+        bot.set_my_commands([BotCommand("tetrad", "📚 Тетрадь")], language_code="ru")
     else:
       bot.set_my_commands([
         BotCommand("today", "Глаголы дня"),
