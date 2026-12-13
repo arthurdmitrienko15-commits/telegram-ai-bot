@@ -4149,6 +4149,8 @@ def nb_test_view(uid):
                 lines += ["", "💡 " + _md(fe["note"])]
         kb = InlineKeyboardMarkup()
         kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:x"))
+        if fe:
+            kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{fe['id']}"))
         return "\n".join(lines)[:3500], kb
     while t and t["i"] < len(t["ids"]) and t["ids"][t["i"]] not in byid:
         t["i"] += 1                                   # слово удалили посреди теста
@@ -4195,6 +4197,7 @@ def nb_test_view(uid):
         kb.row(*row)
         if cur.get("heard"):
             kb.row(InlineKeyboardButton("🔊 Послушать ещё раз", callback_data="nb:hv"))
+        kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
         kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
         save_course()
         return "\n".join(lines), kb
@@ -4213,6 +4216,7 @@ def nb_test_view(uid):
         lines = head + [_md(f"{nb_flag(nb_lang(e))} {e['hu']}"), f"||{_md(e['ru'])}||", "",
                         _md("Вспомни перевод, потом нажми на скрытый текст и отметь, знал ли.")]
         kb.row(InlineKeyboardButton("✅ Знал", callback_data="nb:g:1"), InlineKeyboardButton("❌ Не знал", callback_data="nb:g:0"))
+    kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
     kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
     save_course()
     return "\n".join(lines), kb
@@ -4455,7 +4459,10 @@ def nb_edit_typed(uid, chat_id, text):
             e.pop("forms", None)
         e["mv"] = 1                                     # правку пользователя больше не переписываем «уточнением» значений
         save_course()
-    body, kb = nb_detail_view(uid, ed["id"], ed.get("li", -1), ed.get("page", 0)) if e else nb_home_view(uid)
+    if ed.get("back") == "test" and nb.get("test"):
+        body, kb = nb_test_view(uid)                    # правили прямо из теста: возвращаемся к вопросу
+    else:
+        body, kb = nb_detail_view(uid, ed["id"], ed.get("li", -1), ed.get("page", 0)) if e else nb_home_view(uid)
     nb_show(chat_id, body, kb)
     return True
 
@@ -4774,6 +4781,20 @@ def on_nb(call):
             else:
                 text, kb = _md("Не получилось составить задания. Попробуй ещё раз через минуту."), InlineKeyboardMarkup()
                 kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        elif act == "et":                                  # правка перевода из теста
+            eid = int(p[2])
+            e = next((x for x in nb["items"] if x["id"] == eid), None)
+            if not e or not nb.get("test"):
+                text, kb = nb_home_view(uid)
+            else:
+                nb["edit"] = {"id": eid, "f": "ru", "li": -1, "page": 0, "back": "test"}
+                save_course()
+                text = "\n".join([_md("✏️ Пришли новый перевод."), "", _md(f"Сейчас: {e['ru']}"), "",
+                                   _md("Просто отправь сообщение, и оно заменит старое.")])
+                kb = InlineKeyboardMarkup()
+                kb.row(InlineKeyboardButton("↩️ Отмена", callback_data="nb:ec"))
+        elif act == "ec":
+            text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
         elif act == "ul":
             text, kb = nb_lang_pick_view()
             nb_show(chat, text, kb, header=False)
