@@ -4913,6 +4913,18 @@ def on_nb(call):
             t["marks"].append("🟩" if right else "🟥")
             t["streak"] = t.get("streak", 0) + 1 if right else 0
             t["fb"] = {"id": eid, "right": right, "say": random.choice(RIGHT_SAY if right else WRONG_SAY)}
+            if not right:                                   # показываем, что значит выбранный неверный вариант
+                try:
+                    pick = cur["opts"][int(p[2])]
+                except Exception:
+                    pick = ""
+                if pick:
+                    other = next((x for x in nb["items"] if _nb_norm(x["hu"]) == _nb_norm(pick) or _nb_norm(x.get("ru")) == _nb_norm(pick)), None)
+                    if other:
+                        pair = f"{other['hu']} — {other['ru']}"
+                        t["fb"]["ans"] = pair
+                    else:
+                        t["fb"]["ans"] = pick
             t["cur"] = None
             t["i"] += 1
             save_course()
