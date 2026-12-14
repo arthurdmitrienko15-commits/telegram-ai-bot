@@ -3296,6 +3296,7 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("↩️ Предыдущий вопрос", "↩️ Previous question"), ("↩️ Ответить заново", "↩️ Answer again"), ("Назад некуда", "Nowhere to go back"),
     ("Ошибка: {}", "Mistake: {}"),
     ("💡 слов: {} · ", "💡 words: {} · "),
     ("⭐ В актуальные", "⭐ Mark as current"), ("⭐ Убрать из актуальных", "⭐ Remove from current"), ("⭐ Только актуальные", "⭐ Only current"),
@@ -4198,7 +4199,9 @@ def nb_distractors(nb, e, direction, correct, k=3):
     """Похожие по смыслу и форме неправильные варианты: того же языка и типа, с общими словами и близкой длины."""
     side = (lambda x: x["ru"]) if direction == "hu" else (lambda x: x["hu"])
     toks = lambda x: set(re.findall(r"\w+", x.lower()))
-    cands = [x for x in nb["items"] if x["id"] != e["id"] and nb_lang(x) == nb_lang(e) and x.get("ru") and side(x) != correct]
+    wc, qm = len(correct.split()), correct.rstrip().endswith("?")
+    cands = [x for x in nb["items"] if x["id"] != e["id"] and nb_lang(x) == nb_lang(e) and x.get("ru") and side(x) != correct
+             and abs(len(side(x).split()) - wc) <= 1 and side(x).rstrip().endswith("?") == qm]     # того же размера и вида, иначе верный вариант виден сразу
 
     def score(x):
         sc = 2 if x.get("pos") == e.get("pos") else 0
@@ -4280,6 +4283,8 @@ def nb_test_view(uid):
                 lines += ["", "💡 " + _md(fe["note"])]
         kb = InlineKeyboardMarkup()
         kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:x"))
+        if t.get("hist"):
+            kb.row(InlineKeyboardButton("↩️ Ответить заново", callback_data="nb:tu"))
         if fe:
             kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{fe['id']}"))
             kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь" if fe.get("learned") else "🎓 Я выучил", callback_data=f"nb:lt:{fe['id']}"),
@@ -4311,7 +4316,15 @@ def nb_test_view(uid):
     kb = InlineKeyboardMarkup()
     head = [_md(nb_bar(t)), _md(f"Вопрос {t['i'] + 1} из {n}" + (f" · 🔥 {t['streak']}" if t.get("streak", 0) >= 3 else "")), ""]
     long_ = len(e["hu"].split()) >= 3                  # длинное выражение: вариантов не даём, пишем сами, с подсказкой под спойлером
-    if (t.get("mode") or "type") == "type" or long_:
+    use_type = (t.get("mode") or "type") == "type" or long_ or t.get("ft") == t["i"]
+    if not use_type:
+        direction = random.choice(("hu", "ru"))        # слово → перевод или перевод → слово
+        shown, correct = (e["hu"], e["ru"]) if direction == "hu" else (e["ru"], e["hu"])
+        wrong = nb_distractors(nb, e, direction, correct)
+        if len(wrong) < 3:                              # нет трёх похожих вариантов: выбор был бы угадайкой, значит пишем сами
+            use_type = True
+            t["ft"] = t["i"]
+    if use_type:
         cur = t.get("cur")
         if not (cur and cur.get("type") == "type" and cur.get("i") == t["i"]):
             cur = {"type": "type", "i": t["i"], "hint": 0}
@@ -4334,12 +4347,11 @@ def nb_test_view(uid):
             kb.row(InlineKeyboardButton("🔊 Послушать ещё раз", callback_data="nb:hv"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
         kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
+        if t.get("hist"):
+            kb.row(InlineKeyboardButton("↩️ Предыдущий вопрос", callback_data="nb:tu"))
         kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
         save_course()
         return "\n".join(lines), kb
-    direction = random.choice(("hu", "ru"))            # слово → перевод или перевод → слово
-    shown, correct = (e["hu"], e["ru"]) if direction == "hu" else (e["ru"], e["hu"])
-    wrong = nb_distractors(nb, e, direction, correct)
     if len(wrong) >= 2:
         opts = wrong + [correct]
         random.shuffle(opts)
@@ -4354,6 +4366,8 @@ def nb_test_view(uid):
         kb.row(InlineKeyboardButton("✅ Знал", callback_data="nb:g:1"), InlineKeyboardButton("❌ Не знал", callback_data="nb:g:0"))
     kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
     kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
+    if t.get("hist"):
+        kb.row(InlineKeyboardButton("↩️ Предыдущий вопрос", callback_data="nb:tu"))
     kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
     save_course()
     return "\n".join(lines), kb
@@ -4650,8 +4664,33 @@ def nb_test_typed(uid, chat_id, text):
     return True
 
 
+def nb_hist(t, eid, right):
+    """Запоминает ответ до его записи, чтобы можно было вернуться на вопрос назад."""
+    t.setdefault("hist", []).append({"id": eid, "i": t["i"], "right": right, "streak": t.get("streak", 0)})
+
+
+def nb_test_undo(t):
+    """Отменяет последний ответ: слово снова текущий вопрос. True, если было что отменять."""
+    if not t or not t.get("hist"):
+        return False
+    h = t["hist"].pop()
+    lst = t["ok"] if h["right"] else t["bad"]
+    if h["id"] in lst:
+        lst.reverse()
+        lst.remove(h["id"])
+        lst.reverse()
+    if t.get("marks"):
+        t["marks"].pop()
+    t["streak"] = h["streak"]
+    t["i"] = h["i"]
+    t["fb"] = None
+    t["cur"] = None
+    return True
+
+
 def nb_test_record(uid, eid, right, say, ans=None, kind=None):
     t = nb_user(uid)["test"]
+    nb_hist(t, eid, right)
     (t["ok"] if right else t["bad"]).append(eid)
     t["marks"].append("🟩" if right else "🟥")
     t["streak"] = t.get("streak", 0) + 1 if right else 0
@@ -4936,6 +4975,7 @@ def on_nb(call):
                 return
             right = int(p[2]) == cur["ans"]
             eid = t["ids"][t["i"]]
+            nb_hist(t, eid, right)
             (t["ok"] if right else t["bad"]).append(eid)
             t["marks"].append("🟩" if right else "🟥")
             t["streak"] = t.get("streak", 0) + 1 if right else 0
@@ -4987,6 +5027,12 @@ def on_nb(call):
                 kb.row(InlineKeyboardButton("↩️ Отмена", callback_data="nb:ec"))
         elif act == "ec":
             text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
+        elif act == "tu":                                  # назад: отменить последний ответ
+            if not nb_test_undo(nb.get("test")):
+                _aq(call.id, "Назад некуда")
+                return
+            save_course()
+            text, kb = nb_test_view(uid)
         elif act in ("lm", "lu", "lt"):                    # выучил / вернуть в тетрадь
             eid = int(p[2])
             e = next((x for x in nb["items"] if x["id"] == eid), None)
@@ -5102,6 +5148,7 @@ def on_nb(call):
         elif act == "g":
             t = nb.get("test")
             if t and t["i"] < len(t["ids"]):
+                nb_hist(t, t["ids"][t["i"]], p[2] == "1")
                 (t["ok"] if p[2] == "1" else t["bad"]).append(t["ids"][t["i"]])
                 t["marks"].append("🟩" if p[2] == "1" else "🟥")
                 t["streak"] = t.get("streak", 0) + 1 if p[2] == "1" else 0
