@@ -3269,8 +3269,9 @@ NB_PROMPT = (
     "pos: verb глагол; noun существительное; adj прилагательное; adv наречие; function местоимение, союз, предлог, частица "
     "(например míg, de, is, csak); phrase фраза из двух слов и больше или устойчивое выражение; slang сленг; "
     "place заведение, улица, город; song песня, исполнитель или фильм; number число или часть времени; other остальное. "
-    "Для глагола в word ставь словарную форму (венгерский: инфинитив на -ni, например futni; английский: to run не нужно, просто run), "
-    "а форму из запроса объясни в note. "
+    "В word пиши РОВНО ту форму слова, которую прислал пользователь, исправив только явные опечатки. НЕ приводи глагол к инфинитиву или словарной форме, "
+    "НЕ меняй лицо, число и время: lesz остаётся lesz (а не lenni), megyek остаётся megyek (а не menni), went остаётся went. "
+    "Начальную форму укажи в note, например «lesz: будет, форма глагола lenni». Если пользователь прислал инфинитив, это отдельное слово. "
     "Переводи ровно ту форму, что написана: единственное число переводи единственным, множественное множественным, не меняй число и время. "
     "Если у слова несколько частых значений, дай до трёх через запятую, самое частое первым. "
     "Если слово бывает разными частями речи, в ru напиши каждую отдельно через точку с запятой с пометкой: "
@@ -3295,6 +3296,9 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("⭐ В актуальные", "⭐ Mark as current"), ("⭐ Убрать из актуальных", "⭐ Remove from current"), ("⭐ Только актуальные", "⭐ Only current"),
+    ("⭐ Добавила в актуальные", "⭐ Added to current"), ("Убрала из актуальных", "Removed from current"),
+    ("🧪 Тест: на каком языке?", "🧪 Test: which language?"), ("🌍 Все языки · {}", "🌍 All languages · {}"),
     ("🎓 Я выучил", "🎓 I've learned it"), ("🎓 Выученные · {}", "🎓 Learned · {}"), ("🎓 Выучено · слов: {}", "🎓 Learned · words: {}"),
     ("🎓 Выучено · слов: {} · стр. {}/{}", "🎓 Learned · words: {} · page {}/{}"),
     ("↩️ Вернуть в тетрадь", "↩️ Back to the notebook"), ("⬅️ К выученным", "⬅️ To learned"),
@@ -3316,7 +3320,7 @@ EN_UI = [
      "📚 The notebook is empty for now. Write me any word, phrase, place or song in any language and I'll put it on the right shelf."),
     ("{} · слов: {}", "{} · words: {}"), ("{} · слов: {} · стр. {}/{}", "{} · words: {} · page {}/{}"),
     ("Нажми слово, чтобы удалить.", "Tap a word to delete it."), ("Нажми слово: перевод, варианты и озвучка.", "Tap a word: translation, variations and audio."),
-    ("✅ Готово", "✅ Done"), ("⬅️ Языки", "⬅️ Languages"), ("📚 Назад", "📚 Back"), ("🗑 Удалить слова", "🗑 Delete words"), ("все слова", "all words"),
+    ("✅ Готово", "✅ Done"), ("⬅️ Языки", "⬅️ Languages"), ("📚 Назад", "📚 Back"), ("🗑 Удалить слова", "🗑 Delete words"), ("все слова", "all words"), ("все языки", "all languages"),
     ("🧪 Тест: выбери слова ({})", "🧪 Test: choose words ({})"), ("Выбрано: {} из {}. Нажимай на слова, чтобы отметить.", "Selected: {} of {}. Tap words to mark them."),
     ("Тут пока нет слов с переводом.", "No words with a translation here yet."), ("☑️ Все", "☑️ All"), ("⬜ Сбросить", "⬜ Clear"),
     ("Режим: ✍️ печатать ответ", "Mode: ✍️ type the answer"), ("Режим: 🔘 варианты ответа", "Mode: 🔘 multiple choice"),
@@ -3702,7 +3706,7 @@ def nb_detail_view(uid, eid, li=-1, page=0):
     if not e:
         return nb_home_view(uid)
     forms = nb_forms(e)
-    lines = [_md(f"{nb_flag(nb_lang(e))} {nb_lang(e)}"), "", "*" + _md(e["hu"]) + "*"]
+    lines = [_md(f"{nb_flag(nb_lang(e))} {nb_lang(e)}" + (" · ⭐ актуальное" if e.get("hot") else "")), "", "*" + _md(e["hu"]) + "*"]
     lines.append(nb_ru_md(e["ru"]) if e["ru"] else _md("…"))
     if forms:
         lines += ["", _md("Варианты:")] + [f"• {_md(f['t'])} — " + (f"||{_md(f['ru'])}||" if f["ru"] else "…") for f in forms]
@@ -3720,7 +3724,7 @@ def nb_detail_view(uid, eid, li=-1, page=0):
     if e.get("learned"):
         kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{eid}:{page}"))
     else:
-        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{eid}:{li}:{page}"))
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{eid}:{li}:{page}"), nb_hot_btn(e, f"d:{li}:{page}"))
     kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{eid}"))
     if li == -2:
         kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data=f"nb:lr:{page}"))
@@ -3770,6 +3774,15 @@ def nb_act(nb):
     return [e for e in nb.get("items", []) if not e.get("learned")]
 
 
+def nb_hot_btn(e, where):
+    """⭐ «Актуальное»: слово, которое забывается или сложное. Его в первую очередь берут тесты и слово часа."""
+    return InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные", callback_data=f"nb:hot:{e['id']}:{where}")
+
+
+def nb_lbl(e):
+    return ("⭐ " if e.get("hot") else "") + e["hu"]
+
+
 def nb_learned_btn(nb):
     n = len(nb.get("items", [])) - len(nb_act(nb))
     return InlineKeyboardButton(f"🎓 Выученные · {n}", callback_data="nb:lr:0") if n else None
@@ -3780,7 +3793,7 @@ def nb_header(uid):
     return f"📚 Тетрадь Réka · записей: {len(nb_act(nb))}"
 
 
-def nb_markup(entry_id=None):
+def nb_markup(entry_id=None, hot=False):
     kb = InlineKeyboardMarkup()
     if entry_id:
         kb.row(InlineKeyboardButton("📖 Варианты", callback_data=f"nb:o:{entry_id}:-1:0"),
@@ -3789,7 +3802,8 @@ def nb_markup(entry_id=None):
                InlineKeyboardButton("🌐 Не тот язык", callback_data=f"nb:lg:{entry_id}"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:ed:{entry_id}:ru:-1:0"),
                InlineKeyboardButton("✏️ Изменить слово", callback_data=f"nb:ed:{entry_id}:hu:-1:0"))
-        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{entry_id}:-1:0"))
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{entry_id}:-1:0"),
+               nb_hot_btn({"id": entry_id, "hot": hot}, "c"))
     kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
     if entry_id:
         kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{entry_id}"))
@@ -3830,7 +3844,7 @@ def nb_add(uid, chat_id, text, mid=None):
         nb_show(chat_id, _md("Не поняла, что тут сохранить. Пришли слово, фразу, место или песню, на любом языке."), nb_markup())
         return
     if len(done) == 1:
-        nb_show(chat_id, nb_card(done[0]), nb_markup(done[0]["id"]))
+        nb_show(chat_id, nb_card(done[0]), nb_markup(done[0]["id"], done[0].get("hot")))
         return
     lines = [_md(f"📝 Записала {len(done)}:")] + [nb_line(e) for e in done]
     nb_show(chat_id, "\n".join(lines), nb_markup())
@@ -3894,7 +3908,7 @@ def nb_list_view(uid, li, page=0, delete=False, single=False):
     kb = InlineKeyboardMarkup()
     row = []
     for e in chunk:
-        label = (("🗑 " if delete else "") + e["hu"])[:40]
+        label = (("🗑 " if delete else "") + nb_lbl(e))[:40]
         cb = f"nb:ly:{e['id']}:{li}:{page}" if delete else f"nb:o:{e['id']}:{li}:{page}"
         btn = InlineKeyboardButton(label, callback_data=cb)
         if len(label) <= 18:
@@ -4058,6 +4072,20 @@ def nb_pool(nb, li, fi):
     return out
 
 
+def nb_test_lang_view(uid):
+    """Перед выбором слов для теста: какой язык. Слова разных языков вперемешку никому не нужны."""
+    nb = nb_user(uid)
+    act = [e for e in nb_act(nb) if e.get("ru")]
+    kb = InlineKeyboardMarkup()
+    for l in nb["langs"]:
+        n = len([e for e in act if nb_lang(e) == l])
+        if n:
+            kb.row(InlineKeyboardButton(f"{nb_flag(l)} {l} · {n}", callback_data=f"nb:s:{nb['langs'].index(l)}:-1"))
+    kb.row(InlineKeyboardButton(f"🌍 Все языки · {len(act)}", callback_data="nb:s:-2:-1"))
+    kb.row(InlineKeyboardButton("📚 Назад", callback_data="nb:f"))
+    return _md("🧪 Тест: на каком языке?"), kb
+
+
 def nb_select_view(uid, li, fi, page):
     nb = nb_user(uid)
     pool = nb_pool(nb, li, fi)
@@ -4066,7 +4094,7 @@ def nb_select_view(uid, li, fi, page):
     page = min(max(page, 0), pages - 1)
     chunk = pool[page * PAGE:(page + 1) * PAGE]
     k = len(sel & {e["id"] for e in pool})
-    scope = "все слова"
+    scope = "все языки"
     if 0 <= li < len(nb["langs"]):
         scope = f"{nb_flag(nb['langs'][li])} {nb['langs'][li]}" + (f" · {FOLDERS[fi]}" if fi >= 0 else "")
     lines = [_md(f"🧪 Тест: выбери слова ({scope})"), _md(f"Выбрано: {k} из {len(pool)}. Нажимай на слова, чтобы отметить."), ""]
@@ -4075,7 +4103,7 @@ def nb_select_view(uid, li, fi, page):
     kb = InlineKeyboardMarkup()
     for e in chunk:
         mark = "☑️" if e["id"] in sel else "⬜"
-        kb.row(InlineKeyboardButton(f"{mark} {nb_flag(nb_lang(e))} {e['hu']}"[:60], callback_data=f"nb:c:{e['id']}:{li}:{fi}:{page}"))
+        kb.row(InlineKeyboardButton(f"{mark} {nb_flag(nb_lang(e))} {nb_lbl(e)}"[:60], callback_data=f"nb:c:{e['id']}:{li}:{fi}:{page}"))
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton("◀️", callback_data=f"nb:p:{li}:{fi}:{page - 1}"))
@@ -4086,6 +4114,8 @@ def nb_select_view(uid, li, fi, page):
     if pool:
         kb.row(InlineKeyboardButton("☑️ Все", callback_data=f"nb:a:{li}:{fi}:{page}"),
                InlineKeyboardButton("⬜ Сбросить", callback_data=f"nb:n:{li}:{fi}:{page}"))
+        if any(e.get("hot") for e in pool):
+            kb.row(InlineKeyboardButton("⭐ Только актуальные", callback_data=f"nb:ah:{li}:{fi}:{page}"))
     mode = nb.get("tmode") or "type"
     kb.row(InlineKeyboardButton("Режим: ✍️ печатать ответ" if mode == "type" else "Режим: 🔘 варианты ответа", callback_data=f"nb:tm:{li}:{fi}:{page}"))
     if k:
@@ -4170,6 +4200,8 @@ def nb_test_start(uid, ids):
     nb = nb_user(uid)
     ids = list(ids)
     random.shuffle(ids)
+    hot = {e["id"] for e in nb["items"] if e.get("hot")}
+    ids.sort(key=lambda i: i not in hot)               # актуальные слова идут первыми
     nb["test"] = {"ids": ids, "all": list(ids), "i": 0, "ok": [], "bad": [], "marks": [], "streak": 0, "mode": nb.get("tmode") or "type"}
     save_course()
 
@@ -4227,7 +4259,8 @@ def nb_test_view(uid):
         kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:x"))
         if fe:
             kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{fe['id']}"))
-            kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь" if fe.get("learned") else "🎓 Я выучил", callback_data=f"nb:lt:{fe['id']}"))
+            kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь" if fe.get("learned") else "🎓 Я выучил", callback_data=f"nb:lt:{fe['id']}"),
+                   nb_hot_btn(fe, "t"))
         return "\n".join(lines)[:3500], kb
     while t and t["i"] < len(t["ids"]) and (t["ids"][t["i"]] not in byid or byid[t["ids"][t["i"]]].get("learned")):
         t["i"] += 1                                   # слово удалили или отметили выученным посреди теста
@@ -4275,6 +4308,7 @@ def nb_test_view(uid):
         if cur.get("heard"):
             kb.row(InlineKeyboardButton("🔊 Послушать ещё раз", callback_data="nb:hv"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
         kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
         save_course()
         return "\n".join(lines), kb
@@ -4294,6 +4328,7 @@ def nb_test_view(uid):
                         _md("Вспомни перевод, потом нажми на скрытый текст и отметь, знал ли.")]
         kb.row(InlineKeyboardButton("✅ Знал", callback_data="nb:g:1"), InlineKeyboardButton("❌ Не знал", callback_data="nb:g:0"))
     kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
+    kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
     kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:e"))
     save_course()
     return "\n".join(lines), kb
@@ -4430,6 +4465,7 @@ def nb_gram_start(uid, ids):
     top = max(set(langs), key=langs.count)              # задания на одном языке: берём тот, которого среди выбранных больше
     pool = [e for e in pool if nb_lang(e) == top]
     random.shuffle(pool)
+    pool.sort(key=lambda e: not e.get("hot"))          # актуальные слова берём в первую очередь
     tasks = nb_gram_generate(pool[:8])
     if not tasks:
         return False
@@ -4704,7 +4740,7 @@ def on_nb(call):
                     e.update(ru=d["ru"], note=(d["note"] or e.get("note", "")) if same else e.get("note", ""), hu=d["hu"] if same else e["hu"])
                     e.pop("forms", None)
                     save_course()
-                text, kb = nb_card(dict(e, dup=False)), nb_markup(e["id"])
+                text, kb = nb_card(dict(e, dup=False)), nb_markup(e["id"], e.get("hot"))
         elif act == "av":
             e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
             if e and e.get("forms"):
@@ -4741,7 +4777,7 @@ def on_nb(call):
                 kb.row(InlineKeyboardButton("⬅️ Назад", callback_data=f"nb:cd:{eid}"))
         elif act == "cd":
             e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
-            text, kb = (nb_card(e), nb_markup(e["id"])) if e else nb_home_view(uid)
+            text, kb = (nb_card(e), nb_markup(e["id"], e.get("hot"))) if e else nb_home_view(uid)
         elif act == "ls":
             eid, k = int(p[2]), int(p[3])
             e = next((x for x in nb["items"] if x["id"] == eid), None)
@@ -4764,7 +4800,7 @@ def on_nb(call):
                 if lang not in nb["langs"]:
                     nb["langs"].append(lang)
                 save_course()
-                text, kb = nb_card(e), nb_markup(e["id"])
+                text, kb = nb_card(e), nb_markup(e["id"], e.get("hot"))
         elif act == "y":
             eid, li, fi, page = map(int, p[2:6])
             nb["items"] = [e for e in nb["items"] if e["id"] != eid]
@@ -4774,8 +4810,46 @@ def on_nb(call):
             else:
                 text, kb = nb_home_view(uid)
         elif act == "s":                                   # открыть выбор слов для теста
+            li_ = int(p[2])
+            if li_ == -1:                                  # язык не выбран: если языков несколько, сначала спрашиваем
+                have = [l for l in nb["langs"] if any(nb_lang(e) == l and e.get("ru") for e in nb_act(nb))]
+                if len(have) > 1:
+                    text, kb = nb_test_lang_view(uid)
+                    nb_show(chat, text, kb)
+                    return
+                li_ = nb["langs"].index(have[0]) if have else -1
             nb["tsel"] = []
-            text, kb = nb_select_view(uid, int(p[2]), int(p[3]), 0)
+            text, kb = nb_select_view(uid, li_, int(p[3]), 0)
+        elif act == "ah":                                  # выбрать только актуальные
+            li, fi, page = int(p[2]), int(p[3]), int(p[4])
+            sel = set(nb.get("tsel") or []) | {e["id"] for e in nb_pool(nb, li, fi) if e.get("hot")}
+            nb["tsel"] = sorted(sel)
+            save_course()
+            text, kb = nb_select_view(uid, li, fi, page)
+        elif act == "hot":                                 # ⭐ актуальное: вкл/выкл
+            eid = int(p[2])
+            e = next((x for x in nb["items"] if x["id"] == eid), None)
+            if not e:
+                text, kb = nb_home_view(uid)
+            else:
+                if e.get("hot"):
+                    e.pop("hot", None)
+                    msg_t = "Убрала из актуальных"
+                else:
+                    e["hot"] = True
+                    msg_t = "⭐ Добавила в актуальные"
+                save_course()
+                try:
+                    _aq(call.id, msg_t)
+                except Exception:
+                    pass
+                where = p[3] if len(p) > 3 else "c"
+                if where == "t":
+                    text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
+                elif where == "d":
+                    text, kb = nb_detail_view(uid, eid, int(p[4]), int(p[5]))
+                else:
+                    text, kb = nb_card(e), nb_markup(eid, e.get("hot"))
         elif act == "p":
             text, kb = nb_select_view(uid, int(p[2]), int(p[3]), int(p[4]))
         elif act in ("c", "a", "n"):
@@ -4880,6 +4954,7 @@ def on_nb(call):
             else:
                 if act == "lm" or (act == "lt" and not e.get("learned")):
                     e["learned"] = True
+                    e.pop("hot", None)                 # выученное уже не «актуальное»
                     e["learned_ts"] = budapest_now().isoformat()
                     msg_t = "🎓 Переехало в выученные"
                 else:
@@ -5083,6 +5158,9 @@ def nb_push(uid, now):
     pool = [e for e in nb_act(nb) if e.get("ru") and e.get("hu")]
     if not pool:
         return
+    hot = [e for e in pool if e.get("hot")]
+    if hot:
+        pool = hot                                      # слово часа берём из актуальных
     pool.sort(key=lambda e: e.get("ps", 0))
     e = random.choice(pool[:5])
     nb["push_h"] = key
