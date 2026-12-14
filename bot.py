@@ -3296,6 +3296,7 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("Ошибка: {}", "Mistake: {}"),
     ("💡 слов: {} · ", "💡 words: {} · "),
     ("⭐ В актуальные", "⭐ Mark as current"), ("⭐ Убрать из актуальных", "⭐ Remove from current"), ("⭐ Только актуальные", "⭐ Only current"),
     ("⭐ Добавила в актуальные", "⭐ Added to current"), ("Убрала из актуальных", "Removed from current"),
@@ -4169,6 +4170,22 @@ def nb_check(ans, target):
     return "bad"
 
 
+def nb_diff(ans, target):
+    """Где именно ошибка: «stuf → stuff», «➖ лишнее слово», «➕ пропущенное слово». Без слов интерфейса, чтобы не зависеть от языка."""
+    import difflib
+    aw, tw = ans.split(), target.split()
+    sm = difflib.SequenceMatcher(None, [_nrm(w) for w in aw], [_nrm(w) for w in tw])
+    out = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "replace":
+            out.append(f"{' '.join(aw[i1:i2])} → {' '.join(tw[j1:j2])}")
+        elif op == "delete":
+            out.append("➖ " + " ".join(aw[i1:i2]))
+        elif op == "insert":
+            out.append("➕ " + " ".join(tw[j1:j2]))
+    return out
+
+
 def nb_hint(target, level):
     out = []
     for w in target.split():
@@ -4252,6 +4269,11 @@ def nb_test_view(uid):
             lines.append(_md("🟥 Не то. " + fb["say"]))
         if fb.get("ans"):
             lines.append(_md(f"Твой ответ: {fb['ans']}"))
+            if fe and fb.get("kind") in ("almost", "bad") and len(fb["ans"].split()) <= 12:
+                dif = nb_diff(fb["ans"], fe["hu"])
+                close = _lev(_acc(_nrm(fb["ans"])), _acc(_nrm(fe["hu"]))) <= max(3, len(_nrm(fe["hu"])) // 3)
+                if dif and (fb.get("kind") == "almost" or (len(dif) <= 3 and close)):
+                    lines.append(_md("Ошибка: " + ", ".join(dif)))
         if fe:
             lines += ["", _md(f"{nb_flag(nb_lang(fe))} {fe['hu']} — {fe['ru']}")]
             if fe.get("note"):
@@ -4633,7 +4655,9 @@ def nb_test_record(uid, eid, right, say, ans=None, kind=None):
     (t["ok"] if right else t["bad"]).append(eid)
     t["marks"].append("🟩" if right else "🟥")
     t["streak"] = t.get("streak", 0) + 1 if right else 0
-    t["fb"] = {"id": eid, "right": right, "say": say, "ans": ans if not right else None, "kind": kind}
+    t["fb"] = {"id": eid, "right": right, "say": say, "ans": ans if (not right or kind in ("almost", "synonym")) else None, "kind": kind}
+    if right and kind not in ("almost", "synonym"):      # верно с первого раза: сразу следующий вопрос, окно ответа только для ошибок и «почти»
+        t["fb"] = None
     t["cur"] = None
     t["i"] += 1
     save_course()
@@ -4916,6 +4940,8 @@ def on_nb(call):
             t["marks"].append("🟩" if right else "🟥")
             t["streak"] = t.get("streak", 0) + 1 if right else 0
             t["fb"] = {"id": eid, "right": right, "say": random.choice(RIGHT_SAY if right else WRONG_SAY)}
+            if right:
+                t["fb"] = None                              # верный выбор: сразу дальше
             if not right:                                   # показываем, что значит выбранный неверный вариант
                 try:
                     pick = cur["opts"][int(p[2])]
