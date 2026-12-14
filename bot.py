@@ -3296,6 +3296,7 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("💡 слов: {} · ", "💡 words: {} · "),
     ("⭐ В актуальные", "⭐ Mark as current"), ("⭐ Убрать из актуальных", "⭐ Remove from current"), ("⭐ Только актуальные", "⭐ Only current"),
     ("⭐ Добавила в актуальные", "⭐ Added to current"), ("Убрала из актуальных", "Removed from current"),
     ("🧪 Тест: на каком языке?", "🧪 Test: which language?"), ("🌍 Все языки · {}", "🌍 All languages · {}"),
@@ -4287,7 +4288,8 @@ def nb_test_view(uid):
     n = len(t["ids"])
     kb = InlineKeyboardMarkup()
     head = [_md(nb_bar(t)), _md(f"Вопрос {t['i'] + 1} из {n}" + (f" · 🔥 {t['streak']}" if t.get("streak", 0) >= 3 else "")), ""]
-    if (t.get("mode") or "type") == "type":
+    long_ = len(e["hu"].split()) >= 3                  # длинное выражение: вариантов не даём, пишем сами, с подсказкой под спойлером
+    if (t.get("mode") or "type") == "type" or long_:
         cur = t.get("cur")
         if not (cur and cur.get("type") == "type" and cur.get("i") == t["i"]):
             cur = {"type": "type", "i": t["i"], "hint": 0}
@@ -4297,11 +4299,12 @@ def nb_test_view(uid):
         nb_widen_ru(e)
         lvl = cur["hint"]
         hint = size if lvl == 0 else nb_hint(e["hu"], lvl)
-        lines = head + [_md(e["ru"]), "", _md(f"Напиши это на языке: {nb_flag(nb_lang(e))} {nb_lang(e)}"), _md("(просто отправь сообщением)"), "", _md("💡 " + hint)]
+        hint_line = _md(f"💡 слов: {words} · ") + "||" + _md(nb_hint(e["hu"], lvl + 1)) + "||" if long_ else _md("💡 " + hint)
+        lines = head + [_md(e["ru"]), "", _md(f"Напиши это на языке: {nb_flag(nb_lang(e))} {nb_lang(e)}"), _md("(просто отправь сообщением)"), "", hint_line]
         if cur.get("heard"):
             lines += [_md("🔊 Послушай голосовое и напиши то, что услышишь")]
         row = []
-        if lvl < 2:
+        if lvl < (1 if long_ else 2):
             row.append(InlineKeyboardButton("💡 Подсказка", callback_data="nb:hn"))
         row.append(InlineKeyboardButton("🏳️ Показать ответ" if cur.get("heard") else "🤷 Не помню", callback_data="nb:dk"))
         kb.row(*row)
