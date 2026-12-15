@@ -3296,6 +3296,7 @@ LANGNAMES_EN = {"Венгерский": "Hungarian", "Английский": "En
                 "Украинский": "Ukrainian", "Турецкий": "Turkish", "Русский": "Russian"}
 # {} в строке это место для подставляемого значения (число, слово, имя языка)
 EN_UI = [
+    ("⏭ Знаю, пропустить", "⏭ I know it, skip"),
     ("↩️ Предыдущий вопрос", "↩️ Previous question"), ("↩️ Ответить заново", "↩️ Answer again"), ("Назад некуда", "Nowhere to go back"),
     ("Ошибка: {}", "Mistake: {}"),
     ("💡 слов: {} · ", "💡 words: {} · "),
@@ -4343,6 +4344,7 @@ def nb_test_view(uid):
             row.append(InlineKeyboardButton("💡 Подсказка", callback_data="nb:hn"))
         row.append(InlineKeyboardButton("🏳️ Показать ответ" if cur.get("heard") else "🤷 Не помню", callback_data="nb:dk"))
         kb.row(*row)
+        kb.row(InlineKeyboardButton("⏭ Знаю, пропустить", callback_data="nb:sk"))
         if cur.get("heard"):
             kb.row(InlineKeyboardButton("🔊 Послушать ещё раз", callback_data="nb:hv"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
@@ -4963,6 +4965,13 @@ def on_nb(call):
                     after_voice = (e["hu"], voice_for(nb_lang(e)))
             else:
                 nb_test_record(uid, t["ids"][t["i"]], False, random.choice(WRONG_SAY))
+            text, kb = nb_test_view(uid)
+        elif act == "sk":                                  # «Знаю, но писать лень»: засчитываем как верный и идём дальше
+            t = nb.get("test")
+            cur = t and t.get("cur")
+            if not cur or t.get("fb") or t["i"] >= len(t["ids"]):
+                return
+            nb_test_record(uid, t["ids"][t["i"]], True, "", kind="skip")
             text, kb = nb_test_view(uid)
         elif act == "tm":
             nb["tmode"] = "choice" if (nb.get("tmode") or "type") == "type" else "type"
