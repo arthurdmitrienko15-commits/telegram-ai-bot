@@ -4337,16 +4337,13 @@ def nb_test_view(uid):
         hint = size if lvl == 0 else nb_hint(e["hu"], lvl)
         hint_line = _md(f"💡 слов: {words} · ") + "||" + _md(nb_hint(e["hu"], lvl + 1)) + "||" if long_ else _md("💡 " + hint)
         lines = head + [_md(e["ru"]), "", _md(f"Напиши это на языке: {nb_flag(nb_lang(e))} {nb_lang(e)}"), _md("(просто отправь сообщением)"), "", hint_line]
-        if cur.get("heard"):
-            lines += [_md("🔊 Послушай голосовое и напиши то, что услышишь")]
         row = []
         if lvl < (1 if long_ else 2):
             row.append(InlineKeyboardButton("💡 Подсказка", callback_data="nb:hn"))
-        row.append(InlineKeyboardButton("🏳️ Показать ответ" if cur.get("heard") else "🤷 Не помню", callback_data="nb:dk"))
+        row.append(InlineKeyboardButton("🤷 Не помню", callback_data="nb:dk"))
         kb.row(*row)
         kb.row(InlineKeyboardButton("⏭ Знаю, пропустить", callback_data="nb:sk"))
-        if cur.get("heard"):
-            kb.row(InlineKeyboardButton("🔊 Послушать ещё раз", callback_data="nb:hv"))
+        kb.row(InlineKeyboardButton("🔊 Послушать", callback_data="nb:hv"))
         kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
         kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
         if t.get("hist"):
@@ -4366,6 +4363,7 @@ def nb_test_view(uid):
         lines = head + [_md(f"{nb_flag(nb_lang(e))} {e['hu']}"), f"||{_md(e['ru'])}||", "",
                         _md("Вспомни перевод, потом нажми на скрытый текст и отметь, знал ли.")]
         kb.row(InlineKeyboardButton("✅ Знал", callback_data="nb:g:1"), InlineKeyboardButton("❌ Не знал", callback_data="nb:g:0"))
+    kb.row(InlineKeyboardButton("🔊 Послушать", callback_data="nb:hv"))
     kb.row(InlineKeyboardButton("✏️ Изменить перевод", callback_data=f"nb:et:{e['id']}"))
     kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lt:{e['id']}"), nb_hot_btn(e, "t"))
     if t.get("hist"):
@@ -4949,7 +4947,7 @@ def on_nb(call):
         elif act == "hv":
             t = nb.get("test")
             cur = t and t.get("cur")
-            e = cur and cur.get("type") == "type" and not t.get("fb") and next((x for x in nb["items"] if x["id"] == t["ids"][t["i"]]), None)
+            e = cur and not t.get("fb") and t["i"] < len(t["ids"]) and next((x for x in nb["items"] if x["id"] == t["ids"][t["i"]]), None)
             if e:
                 send_speech(chat, e["hu"], voice_for(nb_lang(e)))
             return
@@ -4958,13 +4956,7 @@ def on_nb(call):
             cur = t and t.get("cur")
             if not cur or t.get("fb"):
                 return
-            if cur.get("type") == "type" and not cur.get("heard"):      # «Не помню»: сначала аудио, чтобы написать на слух
-                cur["heard"] = True
-                e = next((x for x in nb["items"] if x["id"] == t["ids"][t["i"]]), None)
-                if e:
-                    after_voice = (e["hu"], voice_for(nb_lang(e)))
-            else:
-                nb_test_record(uid, t["ids"][t["i"]], False, random.choice(WRONG_SAY))
+            nb_test_record(uid, t["ids"][t["i"]], False, random.choice(WRONG_SAY))   # «Не помню»: сразу ответ; послушать можно кнопкой 🔊 на вопросе
             text, kb = nb_test_view(uid)
         elif act == "sk":                                  # «Знаю, но писать лень»: засчитываем как верный и идём дальше
             t = nb.get("test")
