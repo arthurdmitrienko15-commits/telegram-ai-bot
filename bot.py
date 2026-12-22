@@ -4032,29 +4032,21 @@ def nb_feed_view(uid, li, mode=None, index=None):
         lines += ["", _md("Добавлено: " + date_label)]
     if e.get("hot"):
         lines += ["", _md("⭐ Актуальное")]
-    text = "\n".join(lines)[:3800]
+    text = "👇 Нажимай на карточку, чтобы листать слова."
 
+    # Вся карточка — одна большая кнопка. Нажатие на неё листает к следующему слову.
+    card_label = "\n".join([
+        f"{nb_flag(lang)} {lang} · {mode_label} · {index + 1}/{total}",
+        e.get("hu") or "Без названия",
+        (e.get("ru") or "Перевод пока не добавлен.").replace(";", " · "),
+        ("💡 " + e.get("note", "")) if e.get("note") else "",
+        ("⭐ Актуальное" if e.get("hot") else ""),
+        "\nНажми, чтобы увидеть следующее слово →",
+    ])
+    card_label = card_label[:250]
     kb = InlineKeyboardMarkup()
-    kb.row(InlineKeyboardButton("🔊 Послушать", callback_data=f"nb:au:{e['id']}"),
-           InlineKeyboardButton("📖 Подробнее", callback_data=f"nb:o:{e['id']}:-3:{index}"))
-    if e.get("learned"):
-        kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{e['id']}:{index}"))
-    else:
-        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{e['id']}:-3:{index}"),
-               InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
-                                    callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
-    nav = []
-    if index > 0:
-        nav.append(InlineKeyboardButton("◀️ Назад", callback_data=f"nb:fd:{li}:{mode}:{index - 1}"))
-    if index < total:
-        next_label = "Дальше ▶️" if index < total - 1 else "Завершить ▶️"
-        nav.append(InlineKeyboardButton(next_label, callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
-    if nav:
-        kb.row(*nav)
-    kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
-           InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
-    kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
-           InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
+    kb.row(InlineKeyboardButton(card_label, callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
+    kb.row(InlineKeyboardButton("☰ Меню", callback_data=f"nb:fm:{li}:{mode}:{index}"))
     return text, kb
 
 
@@ -4882,6 +4874,28 @@ def on_nb(call):
         elif act == "l":
             text, kb = nb_feed_view(uid, int(p[2]), "new", 0)
         elif act == "fd":
+            text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
+        elif act == "fm":
+            li, mode, index = int(p[2]), p[3], int(p[4])
+            items = nb_feed_items(nb, nb["langs"][li], mode)
+            e = items[index] if 0 <= index < len(items) else None
+            kb = InlineKeyboardMarkup()
+            if e:
+                kb.row(InlineKeyboardButton("🔊 Послушать", callback_data=f"nb:au:{e['id']}"),
+                       InlineKeyboardButton("📖 Подробнее", callback_data=f"nb:o:{e['id']}:-3:{index}"))
+                if e.get("learned"):
+                    kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{e['id']}:{index}"))
+                else:
+                    kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{e['id']}:-3:{index}"),
+                           InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
+                                                callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
+            kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
+                   InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
+            kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
+                   InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
+            kb.row(InlineKeyboardButton("✖️ Закрыть меню", callback_data=f"nb:fc:{li}:{mode}:{index}"))
+            text = _md("☰ *Меню карточки*\nВыбери действие или вернись к ленте.")
+        elif act == "fc":
             text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
         elif act == "fr":
             nb.setdefault("feed_orders", {}).pop(nb["langs"][int(p[2])], None)
