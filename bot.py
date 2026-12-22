@@ -3732,6 +3732,10 @@ def nb_detail_view(uid, eid, li=-1, page=0):
     kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{eid}"))
     if li == -2:
         kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data=f"nb:lr:{page}"))
+    elif li == -3:
+        state = nb.get("feed") or {}
+        feed_li = nb.get("langs", []).index(state.get("lang")) if state.get("lang") in nb.get("langs", []) else 0
+        kb.row(InlineKeyboardButton("⬅️ К ленте", callback_data=f"nb:fd:{feed_li}:{state.get('mode', 'new')}:{page}"))
     else:
         kb.row(InlineKeyboardButton("⬅️ К списку" if li >= 0 else "📚 Тетрадь", callback_data=f"nb:ln:{li}:{page}" if li >= 0 else "nb:f"))
     return "\n".join(lines)[:3800], kb
@@ -3884,7 +3888,7 @@ def nb_home_view(uid):
         kb0.row(nb_ui_btn())
         return _md("📚 Тетрадь пока пустая. Напиши мне любое слово, фразу, место или песню на любом языке, и я положу её на нужную полку."), kb0
     if len(langs) == 1:
-        return nb_list_view(uid, nb["langs"].index(langs[0]), 0, single=True)
+        return nb_feed_view(uid, nb["langs"].index(langs[0]))
     kb = InlineKeyboardMarkup()
     for l in langs:
         n = len([e for e in act if nb_lang(e) == l])
@@ -3947,6 +3951,110 @@ def nb_list_view(uid, li, page=0, delete=False, single=False):
         kb.row(InlineKeyboardButton("⬅️ Языки", callback_data="nb:f"))
     kb.row(nb_push_btn(nb))
     kb.row(nb_ui_btn())
+    return text, kb
+
+
+def nb_feed_items(nb, lang, mode):
+    """Слова для ленты: новые — по дате добавления, случайные — один перемешанный проход."""
+    items = [e for e in nb_act(nb) if nb_lang(e) == lang]
+    if mode == "mix":
+        orders = nb.setdefault("feed_orders", {})
+        key = lang
+        ids = [e["id"] for e in items]
+        saved = orders.get(key) or []
+        # Если состав тетради изменился, создаём новый перемешанный проход.
+        if len(saved) != len(ids) or set(saved) != set(ids):
+            saved = ids[:]
+            random.shuffle(saved)
+            orders[key] = saved
+            save_course()
+        by_id = {e["id"]: e for e in items}
+        return [by_id[i] for i in saved if i in by_id]
+    return sorted(items, key=lambda e: (e.get("ts") or "", int(e.get("id", 0))), reverse=True)
+
+
+def nb_feed_view(uid, li, mode=None, index=None):
+    """Основной режим тетради: одна карточка слова за раз, без автоматического повтора."""
+    nb = nb_user(uid)
+    if not (0 <= li < len(nb.get("langs", []))):
+        return nb_home_view(uid)
+    lang = nb["langs"][li]
+    state = nb.get("feed") or {}
+    if mode not in ("new", "mix"):
+        mode = state.get("mode") if state.get("lang") == lang else "new"
+    if mode not in ("new", "mix"):
+        mode = "new"
+    if index is None:
+        index = state.get("index", 0) if state.get("lang") == lang and state.get("mode") == mode else 0
+    items = nb_feed_items(nb, lang, mode)
+    index = max(0, int(index))
+    nb["feed"] = {"lang": lang, "mode": mode, "index": index}
+    save_course()
+
+    mode_label = "🆕 По новизне" if mode == "new" else "🔀 Случайные"
+    total = len(items)
+    if not total:
+        text = _md(f"{nb_flag(lang)} {lang}\n\nВ этой полке пока нет активных слов.")
+        kb = InlineKeyboardMarkup()
+        kb.row(InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
+        return text, kb
+
+    if index >= total:
+        text = _md(f"{nb_flag(lang)} {lang} · {mode_label}\n\n🎉 Ты просмотрел все {total} слов без повторений.")
+        kb = InlineKeyboardMarkup()
+        if mode == "new":
+            kb.row(InlineKeyboardButton("⏮ К самым новым", callback_data=f"nb:fd:{li}:new:0"))
+        else:
+            kb.row(InlineKeyboardButton("🔀 Перемешать заново", callback_data=f"nb:fr:{li}"))
+        kb.row(InlineKeyboardButton("🆕 По новизне", callback_data=f"nb:fd:{li}:new:0"),
+               InlineKeyboardButton("🔀 Случайные", callback_data=f"nb:fd:{li}:mix:0"))
+        kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
+               InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
+        return text, kb
+
+    e = items[index]
+    stamp = e.get("ts") or ""
+    try:
+        dt = datetime.fromisoformat(stamp)
+        date_label = dt.astimezone(BUDAPEST_TZ).strftime("%d.%m.%Y %H:%M") if dt.tzinfo else dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        date_label = ""
+    lines = [
+        _md(f"{nb_flag(lang)} {lang} · {mode_label}"),
+        _md(f"Карточка {index + 1} из {total}"),
+        "",
+        "*" + _md(e.get("hu") or "") + "*",
+        nb_ru_md(e.get("ru") or "") if e.get("ru") else _md("Перевод пока не добавлен."),
+    ]
+    if e.get("note"):
+        lines += ["", "💡 " + _md(e["note"])]
+    if date_label:
+        lines += ["", _md("Добавлено: " + date_label)]
+    if e.get("hot"):
+        lines += ["", _md("⭐ Актуальное")]
+    text = "\n".join(lines)[:3800]
+
+    kb = InlineKeyboardMarkup()
+    kb.row(InlineKeyboardButton("🔊 Послушать", callback_data=f"nb:au:{e['id']}"),
+           InlineKeyboardButton("📖 Подробнее", callback_data=f"nb:o:{e['id']}:-3:{index}"))
+    if e.get("learned"):
+        kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{e['id']}:{index}"))
+    else:
+        kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{e['id']}:-3:{index}"),
+               InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
+                                    callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
+    nav = []
+    if index > 0:
+        nav.append(InlineKeyboardButton("◀️ Назад", callback_data=f"nb:fd:{li}:{mode}:{index - 1}"))
+    if index < total:
+        next_label = "Дальше ▶️" if index < total - 1 else "Завершить ▶️"
+        nav.append(InlineKeyboardButton(next_label, callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
+    if nav:
+        kb.row(*nav)
+    kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
+           InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
+    kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
+           InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
     return text, kb
 
 
@@ -4772,7 +4880,13 @@ def on_nb(call):
         if act == "f":
             text, kb = nb_home_view(uid)
         elif act == "l":
-            text, kb = nb_list_view(uid, int(p[2]), 0)
+            text, kb = nb_feed_view(uid, int(p[2]), "new", 0)
+        elif act == "fd":
+            text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
+        elif act == "fr":
+            nb.setdefault("feed_orders", {}).pop(nb["langs"][int(p[2])], None)
+            save_course()
+            text, kb = nb_feed_view(uid, int(p[2]), "mix", 0)
         elif act == "ln":
             text, kb = nb_list_view(uid, int(p[2]), int(p[3]))
         elif act == "lz":
@@ -4914,6 +5028,8 @@ def on_nb(call):
                     text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
                 elif where == "d":
                     text, kb = nb_detail_view(uid, eid, int(p[4]), int(p[5]))
+                elif where == "f":
+                    text, kb = nb_feed_view(uid, int(p[4]), p[5], int(p[6]))
                 else:
                     text, kb = nb_card(e), nb_markup(eid, e.get("hot"))
         elif act == "p":
@@ -5056,6 +5172,10 @@ def on_nb(call):
                     pass
                 if act == "lt":
                     text, kb = nb_test_view(uid) if nb.get("test") else nb_home_view(uid)
+                elif act == "lm" and len(p) > 3 and p[3] == "-3":
+                    state = nb.get("feed") or {}
+                    li_feed = nb.get("langs", []).index(state.get("lang")) if state.get("lang") in nb.get("langs", []) else 0
+                    text, kb = nb_feed_view(uid, li_feed, state.get("mode", "new"), int(p[4]) if len(p) > 4 else 0)
                 elif act == "lu":
                     text, kb = nb_learned_view(uid, int(p[3]) if len(p) > 3 else 0)
                     if not any(x.get("learned") for x in nb["items"]):
