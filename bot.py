@@ -3354,6 +3354,13 @@ EN_UI = [
     ("Секунду…", "One moment…"), ("Не получилось озвучить, попробуй позже", "Couldn't voice it, try later"),
     ("Слово каждый час: включено", "Word every hour: on"), ("Напоминания выключены", "Reminders are off"), ("🌐 На каком языке «{}»?", "🌐 Which language is “{}”?"),
     ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
+    ("🧪 Проверить выученные · {}", "🧪 Check learned · {}"), ("🗄 Проверенные · {}", "🗄 Checked · {}"),
+    ("🗄 Проверенные выученные · слов: {}", "🗄 Checked learned · words: {}"),
+    ("🗄 Проверенные выученные · слов: {} · стр. {}/{}", "🗄 Checked learned · words: {} · page {}/{}"),
+    ("Проверка выученных · {} из {}", "Checking learned · {} of {}"), ("✅ Верно! «{}» ушло в архив.", "✅ Correct! “{}” moved to the archive."),
+    ("❌ Правильно: {}. Слово осталось в выученных.", "❌ Correct answer: {}. The word stays in learned."),
+    ("🏁 Проверка окончена", "🏁 Check finished"), ("В архив: {}", "Archived: {}"), ("Остались в выученных: {}", "Still in learned: {}"),
+    ("Напиши перевод: {} {}", "Write the translation: {} {}"),
     ("⏳ Составляю задания из твоих слов… Это займёт несколько секунд.", "⏳ Building tasks from your words… This takes a few seconds."),
     ("Не получилось составить задания. Попробуй ещё раз через минуту.", "Couldn't build the tasks. Try again in a minute."),
     ("перевод", "translation"), ("слово (как оно должно быть записано)", "word (as it should be written)"),
@@ -3732,6 +3739,8 @@ def nb_detail_view(uid, eid, li=-1, page=0):
     kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:d:{eid}"))
     if li == -2:
         kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data=f"nb:lr:{page}"))
+    elif li == -4:
+        kb.row(InlineKeyboardButton("⬅️ Назад", callback_data=f"nb:ar:{page}"))
     elif li == -3:
         state = nb.get("feed") or {}
         feed_li = nb.get("langs", []).index(state.get("lang")) if state.get("lang") in nb.get("langs", []) else 0
@@ -3760,6 +3769,7 @@ def nb_add_one(uid, text):
                 if old.get("learned"):                 # выученное написали снова: возвращаем в тетрадь
                     old.pop("learned", None)
                     old.pop("learned_ts", None)
+                    old.pop("archived", None)
                     save_course()
                 return dict(old, dup=True)
     pending = d is None
@@ -3792,8 +3802,19 @@ def nb_lbl(e):
 
 
 def nb_learned_btn(nb):
-    n = len(nb.get("items", [])) - len(nb_act(nb))
-    return InlineKeyboardButton(f"🎓 Выученные · {n}", callback_data="nb:lr:0") if n else None
+    done = len(nb.get("items", [])) - len(nb_act(nb))
+    n = len(nb_waiting(nb))
+    return InlineKeyboardButton(f"🎓 Выученные · {n}", callback_data="nb:lr:0") if done else None
+
+
+def nb_waiting(nb):
+    """Выученные, ещё не проверенные."""
+    return [e for e in nb.get("items", []) if e.get("learned") and not e.get("archived")]
+
+
+def nb_archived(nb):
+    """Архив: выученные и проверенные."""
+    return [e for e in nb.get("items", []) if e.get("learned") and e.get("archived")]
 
 
 def nb_header(uid):
@@ -4026,21 +4047,23 @@ def nb_feed_view(uid, li, mode=None, index=None):
     return text, kb
 
 
-def nb_learned_view(uid, page=0):
-    """Папка выученных слов: нажал слово, увидел перевод и кнопку «Вернуть в тетрадь»."""
+def nb_learned_view(uid, page=0, archive=False):
+    """Папка выученных слов (или архив проверенных): нажал слово, увидел перевод и кнопку «Вернуть в тетрадь»."""
     nb = nb_user(uid)
-    items = [e for e in reversed(nb["items"]) if e.get("learned")]
+    items = list(reversed(nb_archived(nb) if archive else nb_waiting(nb)))
     pages = max(1, math.ceil(len(items) / PAGE))
     page = min(max(page, 0), pages - 1)
     chunk = items[page * PAGE:(page + 1) * PAGE]
-    head = f"🎓 Выучено · слов: {len(items)}" + (f" · стр. {page + 1}/{pages}" if pages > 1 else "")
+    title = "🗄 Проверенные выученные" if archive else "🎓 Выучено"
+    li, nav_cb = (-4, "ar") if archive else (-2, "lr")
+    head = f"{title} · слов: {len(items)}" + (f" · стр. {page + 1}/{pages}" if pages > 1 else "")
     hint = "Нажми слово: перевод и кнопка «↩️ Вернуть в тетрадь»." if chunk else "Пока пусто. Нажми «🎓 Я выучил» у слова, и оно переедет сюда."
     text = _md(head) + "\n" + _md(hint)
     kb = InlineKeyboardMarkup()
     row = []
     for e in chunk:
         label = f"{nb_flag(nb_lang(e))} {e['hu']}"[:40]
-        btn = InlineKeyboardButton(label, callback_data=f"nb:o:{e['id']}:-2:{page}")
+        btn = InlineKeyboardButton(label, callback_data=f"nb:o:{e['id']}:{li}:{page}")
         if len(label) <= 18:
             row.append(btn)
             if len(row) == 2:
@@ -4055,11 +4078,20 @@ def nb_learned_view(uid, page=0):
         kb.row(*row)
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton("◀️", callback_data=f"nb:lr:{page - 1}"))
+        nav.append(InlineKeyboardButton("◀️", callback_data=f"nb:{nav_cb}:{page - 1}"))
     if page < pages - 1:
-        nav.append(InlineKeyboardButton("▶️", callback_data=f"nb:lr:{page + 1}"))
+        nav.append(InlineKeyboardButton("▶️", callback_data=f"nb:{nav_cb}:{page + 1}"))
     if nav:
         kb.row(*nav)
+    if archive:
+        kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data="nb:lr:0"))
+    else:
+        n = len([e for e in items if e.get("ru")])
+        if n:
+            kb.row(InlineKeyboardButton(f"🧪 Проверить выученные · {n}", callback_data="nb:qs"))
+        m = len(nb_archived(nb))
+        if m:
+            kb.row(InlineKeyboardButton(f"🗄 Проверенные · {m}", callback_data="nb:ar:0"))
     kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
     return text, kb
 
@@ -4740,6 +4772,80 @@ def nb_test_typed(uid, chat_id, text):
     return True
 
 
+# ---------------------------------------------------------------- проверка выученных: вопрос по-русски, ответ пишем сами
+def nb_lq_start(uid):
+    nb = nb_user(uid)
+    ids = [e["id"] for e in nb_waiting(nb) if e.get("ru")]
+    random.shuffle(ids)
+    nb["test"] = nb["gt"] = nb["edit"] = None
+    nb["lq"] = {"ids": ids, "i": 0, "ok": 0, "bad": [], "fb": None} if ids else None
+    save_course()
+
+
+def nb_lq_view(uid):
+    nb = nb_user(uid)
+    q = nb.get("lq")
+    if not q:
+        return nb_learned_view(uid)
+    byid = {e["id"]: e for e in nb_waiting(nb)}
+    while q["i"] < len(q["ids"]) and q["ids"][q["i"]] not in byid:
+        q["i"] += 1                                   # слово удалили или вернули в тетрадь
+    lines = [_md(q["fb"]), ""] if q.get("fb") else []
+    kb = InlineKeyboardMarkup()
+    if q["i"] >= len(q["ids"]):
+        bad = [e for e in nb["items"] if e["id"] in q["bad"]]
+        lines += [_md("🏁 Проверка окончена"), _md(f"В архив: {q['ok']}"), _md(f"Остались в выученных: {len(bad)}")]
+        if bad:
+            lines += [""] + [nb_line(e) for e in bad]
+        nb["lq"] = None
+        save_course()
+        kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data="nb:lr:0"))
+        kb.row(InlineKeyboardButton("📚 Тетрадь", callback_data="nb:f"))
+        return "\n".join(lines)[:3500], kb
+    e = byid[q["ids"][q["i"]]]
+    lines += [_md(f"Проверка выученных · {q['i'] + 1} из {len(q['ids'])}"), "", _md(e["ru"]), "",
+              _md(f"Напиши перевод: {nb_flag(nb_lang(e))} {nb_lang(e)}"), _md("(просто отправь сообщением)")]
+    kb.row(InlineKeyboardButton("🤷 Не помню", callback_data="nb:qk"))
+    kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:lr:0"))
+    return "\n".join(lines)[:3500], kb
+
+
+def nb_lq_answer(uid, ans):
+    """ans=None значит «не помню». Верный ответ переносит слово в архив."""
+    nb = nb_user(uid)
+    q = nb.get("lq")
+    if not q or q["i"] >= len(q["ids"]):
+        return
+    e = next((x for x in nb_waiting(nb) if x["id"] == q["ids"][q["i"]]), None)
+    if e:
+        right = False
+        if ans:
+            strip = (lambda x: re.sub(r"^(to|a|an|the)\s+", "", _nrm(x))) if nb_lang(e) == "Английский" else _nrm
+            # опечатка не засчитывается: в архив только то, что написано верно (или точный синоним)
+            kind = nb_check(strip(ans), strip(e["hu"]))
+            right = kind == "ok" or (kind == "bad" and nb_synonym_ok(ans, e))
+        if right:
+            e["archived"] = True
+            q["ok"] += 1
+            q["fb"] = f"✅ Верно! «{e['hu']}» ушло в архив."
+        else:
+            q["bad"].append(e["id"])
+            q["fb"] = f"❌ Правильно: {e['hu']}. Слово осталось в выученных."
+    q["i"] += 1
+    save_course()
+
+
+def nb_lq_typed(uid, chat_id, text):
+    """True, если идёт проверка выученных и текст принят как ответ."""
+    if not (U(uid).get("nb") or {}).get("lq"):
+        return False
+    nb_lq_answer(uid, text[:200])
+    body, kb = nb_lq_view(uid)
+    nb_sweep(chat_id, None)
+    nb_show(chat_id, body, kb)
+    return True
+
+
 def nb_hist(t, eid, right):
     """Запоминает ответ до его записи, чтобы можно было вернуться на вопрос назад."""
     t.setdefault("hist", []).append({"id": eid, "i": t["i"], "right": right, "streak": t.get("streak", 0)})
@@ -4795,7 +4901,7 @@ if callable(getattr(bot, "channel_post_handler", None)) and hasattr(telebot.Tele
 def cmd_tetrad(message):
     uid = message.from_user.id
     all_users.add(uid)
-    nb_user(uid)
+    nb_user(uid)["lq"] = None
     nb_sweep(message.chat.id, message.message_id)
     text, kb = nb_home_view(uid)
     nb_show(message.chat.id, text, kb)
@@ -4845,6 +4951,8 @@ def on_nb(call):
         act = p[1]
         if act != "ed":
             nb["edit"] = None                              # ушёл с экрана правки: следующий текст снова обычная запись
+        if act not in ("qs", "qk"):
+            nb["lq"] = None                                # ушёл из проверки выученных
         if act == "f":
             text, kb = nb_home_view(uid)
         elif act == "l":
@@ -5148,12 +5256,14 @@ def on_nb(call):
             else:
                 if act == "lm" or (act == "lt" and not e.get("learned")):
                     e["learned"] = True
+                    e.pop("archived", None)
                     e.pop("hot", None)                 # выученное уже не «актуальное»
                     e["learned_ts"] = budapest_now().isoformat()
                     msg_t = "🎓 Переехало в выученные"
                 else:
                     e.pop("learned", None)
                     e.pop("learned_ts", None)
+                    e.pop("archived", None)
                     msg_t = "↩️ Вернула в тетрадь"
                 save_course()
                 try:
@@ -5179,6 +5289,14 @@ def on_nb(call):
                         text, kb = nb_home_view(uid)
         elif act == "lr":
             text, kb = nb_learned_view(uid, int(p[2]) if len(p) > 2 else 0)
+        elif act == "ar":
+            text, kb = nb_learned_view(uid, int(p[2]), archive=True)
+        elif act == "qs":
+            nb_lq_start(uid)
+            text, kb = nb_lq_view(uid)
+        elif act == "qk":
+            nb_lq_answer(uid, None)
+            text, kb = nb_lq_view(uid)
         elif act == "ul":
             text, kb = nb_lang_pick_view()
             nb_show(chat, text, kb, header=False)
@@ -5353,6 +5471,7 @@ def nb_push(uid, now):
         return
     nb["test"] = None
     nb["gt"] = None
+    nb["lq"] = None
     nb["edit"] = None
     pool = [e for e in nb_act(nb) if e.get("ru") and e.get("hu")]
     if not pool:
@@ -6162,11 +6281,14 @@ def handle_all_messages(message):
     # --- тетрадь: любой текст это запись
     if NB_ON and "verb" not in data:
         if text.startswith("/"):
+            nb_user(user_id)["lq"] = None
             nb_next(user_id, message.chat.id)          # любая старая команда ведёт в тетрадь
         elif nb_user(user_id).get("ui") is None:
             nb_ask_lang(user_id, message.chat.id)          # новый пользователь пишет раньше, чем выбрал язык
         elif nb_edit_typed(user_id, message.chat.id, text):
             pass
+        elif nb_lq_typed(user_id, message.chat.id, text):
+            pass                                        # идёт проверка выученных
         elif nb_gram_typed(user_id, message.chat.id, text):
             pass
         elif nb_test_typed(user_id, message.chat.id, text):
