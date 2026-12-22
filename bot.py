@@ -4032,20 +4032,13 @@ def nb_feed_view(uid, li, mode=None, index=None):
         lines += ["", _md("Добавлено: " + date_label)]
     if e.get("hot"):
         lines += ["", _md("⭐ Актуальное")]
-    text = "👇 Нажимай на карточку, чтобы листать слова."
-
-    # Вся карточка — одна большая кнопка. Нажатие на неё листает к следующему слову.
-    card_label = "\n".join([
-        f"{nb_flag(lang)} {lang} · {mode_label} · {index + 1}/{total}",
-        e.get("hu") or "Без названия",
-        (e.get("ru") or "Перевод пока не добавлен.").replace(";", " · "),
-        ("💡 " + e.get("note", "")) if e.get("note") else "",
-        ("⭐ Актуальное" if e.get("hot") else ""),
-        "\nНажми, чтобы увидеть следующее слово →",
-    ])
-    card_label = card_label[:250]
+    # Telegram inline-кнопки однострочные: переносы в тексте кнопки не дают
+    # полноценную карточку. Поэтому содержимое слова показываем в сообщении,
+    # а кнопки оставляем для листания и дополнительных действий.
+    text = _md(f"📚 Тетрадь Réka · записей: {len(nb.get('items', []))}") + "\n\n" + "\n".join(lines)
+    text += "\n\n" + _md("👇 Нажми «Следующее слово», чтобы продолжить.")
     kb = InlineKeyboardMarkup()
-    kb.row(InlineKeyboardButton(card_label, callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
+    kb.row(InlineKeyboardButton("Следующее слово →", callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
     kb.row(InlineKeyboardButton("☰ Меню", callback_data=f"nb:fm:{li}:{mode}:{index}"))
     return text, kb
 
