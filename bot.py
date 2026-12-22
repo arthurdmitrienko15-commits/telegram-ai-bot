@@ -4790,8 +4790,14 @@ def nb_lq_view(uid):
     byid = {e["id"]: e for e in nb_waiting(nb)}
     while q["i"] < len(q["ids"]) and q["ids"][q["i"]] not in byid:
         q["i"] += 1                                   # слово удалили или вернули в тетрадь
-    lines = [_md(q["fb"]), ""] if q.get("fb") else []
+    lines = []
     kb = InlineKeyboardMarkup()
+    if q.get("fb"):                                   # сначала результат ответа, следующее слово по кнопке
+        last = q["i"] >= len(q["ids"])
+        kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:qn"))
+        if not last:
+            kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:lr:0"))
+        return _md(q["fb"]), kb
     if q["i"] >= len(q["ids"]):
         bad = [e for e in nb["items"] if e["id"] in q["bad"]]
         lines += [_md("🏁 Проверка окончена"), _md(f"В архив: {q['ok']}"), _md(f"Остались в выученных: {len(bad)}")]
@@ -4814,7 +4820,7 @@ def nb_lq_answer(uid, ans):
     """ans=None значит «не помню». Верный ответ переносит слово в архив."""
     nb = nb_user(uid)
     q = nb.get("lq")
-    if not q or q["i"] >= len(q["ids"]):
+    if not q or q.get("fb") or q["i"] >= len(q["ids"]):
         return
     e = next((x for x in nb_waiting(nb) if x["id"] == q["ids"][q["i"]]), None)
     if e:
@@ -4839,7 +4845,12 @@ def nb_lq_typed(uid, chat_id, text):
     """True, если идёт проверка выученных и текст принят как ответ."""
     if not (U(uid).get("nb") or {}).get("lq"):
         return False
-    nb_lq_answer(uid, text[:200])
+    q = nb_user(uid)["lq"]
+    if q.get("fb"):                                   # на экране результата любое сообщение значит «дальше»
+        q["fb"] = None
+        save_course()
+    else:
+        nb_lq_answer(uid, text[:200])
     body, kb = nb_lq_view(uid)
     nb_sweep(chat_id, None)
     nb_show(chat_id, body, kb)
@@ -4951,7 +4962,7 @@ def on_nb(call):
         act = p[1]
         if act != "ed":
             nb["edit"] = None                              # ушёл с экрана правки: следующий текст снова обычная запись
-        if act not in ("qs", "qk"):
+        if act not in ("qs", "qk", "qn"):
             nb["lq"] = None                                # ушёл из проверки выученных
         if act == "f":
             text, kb = nb_home_view(uid)
@@ -5296,6 +5307,11 @@ def on_nb(call):
             text, kb = nb_lq_view(uid)
         elif act == "qk":
             nb_lq_answer(uid, None)
+            text, kb = nb_lq_view(uid)
+        elif act == "qn":
+            if nb.get("lq"):
+                nb["lq"]["fb"] = None
+                save_course()
             text, kb = nb_lq_view(uid)
         elif act == "ul":
             text, kb = nb_lang_pick_view()
