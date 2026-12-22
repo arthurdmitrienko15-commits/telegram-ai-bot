@@ -2852,9 +2852,7 @@ def _with_next(chat_id, markup):
 
 
 def _clear_old_keyboard(chat_id):
-    """Один раз убираем нижнюю клавиатуру прошлых версий (кроме режима тетради с нижней кнопкой меню)."""
-    if NB_ON:
-        return
+    """Один раз убираем нижнюю клавиатуру прошлых версий: временное сообщение сразу удаляется."""
     u = U(chat_id)
     if u.get("kb_gone"):
         return
@@ -3363,16 +3361,6 @@ EN_UI = [
     ("Просто отправь сообщение, и оно заменит старое.", "Just send a message and it will replace the old one."),
     ("🏳️ Не знаешь, ничего страшного. Смотри ответ.", "🏳️ Don't know? No worries. See the answer."), ("🗑 Удалила.", "🗑 Deleted."),
     ("🔔 Слово из тетради", "🔔 Word from the notebook"), ("📖 Подробнее", "📖 Details"), ("🔕 Выключить", "🔕 Turn off"),
-    ("☰ Меню", "☰ Menu"), ("🔊 Озвучить слово", "🔊 Pronounce word"), ("📖 Посмотреть подробности", "📖 View details"),
-    ("🎓 Отметить как выученное", "🎓 Mark as learned"), ("↩️ Вернуть в тетрадь", "↩️ Return to notebook"),
-    ("⭐ Добавить в актуальные", "⭐ Add to current"), ("⭐ Убрать из актуальных", "⭐ Remove from current"),
-    ("🔀 Переключить режим ленты", "🔀 Switch feed mode"), ("🧪 Перейти к тестам", "🧪 Go to tests"),
-    ("🌍 Перейти к выбору языка", "🌍 Go to language selection"), ("◀️ Назад к карточке", "◀️ Back to card"),
-    ("Перевод пока не добавлен", "Translation not added yet"), ("Нажми на карточку, чтобы перейти к следующему слову.", "Tap the card to go to the next word."),
-    ("В этой полке пока нет активных слов.", "No active words on this shelf yet."), ("⬅️ К языкам", "⬅️ To languages"),
-    ("🎉 Ты просмотрел все {} слов без повторений.", "🎉 You have viewed all {} words without repeats."),
-    ("⏮ К самым новым", "⏮ To newest"), ("🔀 Перемешать заново", "🔀 Shuffle again"),
-    ("🆕 По новизне", "🆕 By newest"), ("🔀 Случайные", "🔀 Random"),
     # реплики теста
     ("Угадал. Или знал. Не будем уточнять.", "Guessed it. Or knew it. Let's not ask."), ("Вот так бы всегда.", "Always like this, please."),
     ("Подозрительно хорошо.", "Suspiciously good."), ("Принято. Продолжай, пока везёт.", "Accepted. Keep going while you're lucky."),
@@ -3504,85 +3492,6 @@ def nb_sweep(chat_id, upto_mid):
     threading.Thread(target=run, daemon=True).start()
 
 
-NB_MENU_BTN = "☰ Меню"
-NB_MENU_ACTIONS = {
-    "🔊 Озвучить слово": "voice",
-    "📖 Посмотреть подробности": "details",
-    "🎓 Отметить как выученное": "learn",
-    "↩️ Вернуть в тетрадь": "unlearn",
-    "⭐ Добавить в актуальные": "hot_on",
-    "⭐ Убрать из актуальных": "hot_off",
-    "🔀 Переключить режим ленты": "mode",
-    "🧪 Перейти к тестам": "test",
-    "🌍 Перейти к выбору языка": "langs",
-    "◀️ Назад к карточке": "back",
-}
-
-
-def nb_reply_keyboard(uid=None, open_menu=False):
-    """Постоянная нижняя клавиатура Telegram возле строки ввода."""
-    kb = ReplyKeyboardMarkup(resize_keyboard=True, is_persistent=True)
-    if not open_menu:
-        kb.row(KeyboardButton(_tr(NB_MENU_BTN)))
-        return kb
-    e = nb_current_feed_entry(uid) if uid is not None else None
-    kb.row(KeyboardButton(_tr("🔊 Озвучить слово")), KeyboardButton(_tr("📖 Посмотреть подробности")))
-    if e and e.get("learned"):
-        learn_btn = KeyboardButton(_tr("↩️ Вернуть в тетрадь"))
-    else:
-        learn_btn = KeyboardButton(_tr("🎓 Отметить как выученное"))
-    if e and e.get("hot"):
-        hot_btn = KeyboardButton(_tr("⭐ Убрать из актуальных"))
-    else:
-        hot_btn = KeyboardButton(_tr("⭐ Добавить в актуальные"))
-    kb.row(learn_btn, hot_btn)
-    kb.row(KeyboardButton(_tr("🔀 Переключить режим ленты")), KeyboardButton(_tr("🧪 Перейти к тестам")))
-    kb.row(KeyboardButton(_tr("🌍 Перейти к выбору языка")), KeyboardButton(_tr("◀️ Назад к карточке")))
-    return kb
-
-
-def nb_ensure_reply_kb(chat_id, uid, force=False, open_menu=False, prompt=None):
-    """Гарантирует наличие нижней ReplyKeyboardMarkup с кнопкой «☰ Меню» у поля ввода."""
-    nb = U(uid).get("nb")
-    if nb is None:
-        return
-    if not force and nb.get("rkb_ready") and not open_menu:
-        return
-    nb["rkb_ready"] = True
-    nb["rkb_open"] = bool(open_menu)
-    save_course()
-    msg_text = _tr(prompt) if prompt else (_tr("☰ Меню открыто — выбери действие:") if open_menu else "·")
-    try:
-        sent = _raw_send_message(chat_id, msg_text, reply_markup=nb_reply_keyboard(uid, open_menu=open_menu))
-        if not open_menu and not prompt:
-            # Нижняя клавиатура остаётся у поля ввода даже после удаления служебного сообщения
-            try:
-                bot.delete_message(chat_id, sent.message_id)
-            except Exception:
-                pass
-        else:
-            old_mid = nb.get("rkb_mid")
-            if old_mid and old_mid != sent.message_id:
-                _tidy_delete(chat_id, [old_mid])
-            nb["rkb_mid"] = sent.message_id
-            save_course()
-    except Exception as ex:
-        print(f"Не удалось обновить нижнюю клавиатуру: {ex}")
-
-
-def nb_close_reply_menu(chat_id, uid, force=False):
-    """Сворачивает нижнее меню обратно в компактную кнопку «☰ Меню»."""
-    nb = U(uid).get("nb")
-    if nb is None:
-        return
-    was_open = bool(nb.get("rkb_open"))
-    old_mid = nb.pop("rkb_mid", None)
-    if old_mid:
-        _tidy_delete(chat_id, [old_mid])
-    if was_open or force or not nb.get("rkb_ready"):
-        nb_ensure_reply_kb(chat_id, uid, force=True, open_menu=False)
-
-
 def nb_show(chat_id, body, kb=None, header=True):
     """Единственное сообщение в чате: правим его на месте, новое шлём только если править нечего. body в MarkdownV2."""
     u = U(chat_id)
@@ -3613,7 +3522,6 @@ def nb_show(chat_id, body, kb=None, header=True):
             others = [e[0] for e in u["trail"] if e[0] != mid]
             u["trail"] = [e for e in u["trail"] if e[0] == mid]
             _tidy_delete(chat_id, others)
-            nb_ensure_reply_kb(chat_id, chat_id)
             save_course()
             return
         except Exception as e:
@@ -3624,7 +3532,6 @@ def nb_show(chat_id, body, kb=None, header=True):
         print(f"MarkdownV2 не принят, шлю простым текстом: {e}")
         sent = bot.send_message(chat_id, _plain(full), reply_markup=kb)
     nb_one_left(chat_id, getattr(sent, "message_id", None))
-    nb_ensure_reply_kb(chat_id, chat_id)
 
 
 def nb_one_left(chat_id, new_mid):
@@ -4066,58 +3973,8 @@ def nb_feed_items(nb, lang, mode):
     return sorted(items, key=lambda e: (e.get("ts") or "", int(e.get("id", 0))), reverse=True)
 
 
-INLINE_BTN_MAX = 64
-
-
-def nb_format_card_button_text(word, translation, max_len=INLINE_BTN_MAX):
-    """Формирует текст большой интерактивной inline-кнопки (строго <= 64 символов):
-    только слово на изучаемом языке и перевод на русский язык."""
-    w = " ".join((word or "").split()).strip()
-    t = " ".join((translation or "").split()).strip()
-    if not t:
-        t = _tr("Перевод пока не добавлен")
-    if not w:
-        return t[:max_len]
-    # Пробуем многострочный формат (слово + перенос строки + перевод)
-    sep = "\n"
-    full = f"{w}{sep}{t}"
-    if len(full) <= max_len:
-        return full
-    # Если не помещается в 64 символа, аккуратно сокращаем перевод, а при необходимости и слово
-    avail_for_t = max_len - len(w) - len(sep)
-    if avail_for_t >= 6:
-        return f"{w}{sep}{t[:avail_for_t - 1].rstrip()}…"
-    # Если само слово слишком длинное, делим лимит пропорционально
-    half = (max_len - len(sep)) // 2
-    w_short = w if len(w) <= half else w[:half - 1].rstrip() + "…"
-    rem = max_len - len(w_short) - len(sep)
-    t_short = t if len(t) <= rem else t[:max(1, rem - 1)].rstrip() + "…"
-    res = f"{w_short}{sep}{t_short}"
-    return res[:max_len]
-
-
-def nb_current_feed_entry(uid):
-    """Возвращает текущую активную запись из ленты пользователя (или None)."""
-    nb = U(uid).get("nb") or {}
-    state = nb.get("feed") or {}
-    lang = state.get("lang")
-    if not lang:
-        act = nb_act(nb)
-        langs = [l for l in nb.get("langs", []) if any(nb_lang(e) == l for e in act)]
-        if len(langs) == 1:
-            lang = langs[0]
-    if not lang:
-        return None
-    mode = state.get("mode") if state.get("mode") in ("new", "mix") else "new"
-    items = nb_feed_items(nb, lang, mode)
-    idx = int(state.get("index", 0))
-    if 0 <= idx < len(items):
-        return items[idx]
-    return None
-
-
 def nb_feed_view(uid, li, mode=None, index=None):
-    """Основной режим тетради: большая интерактивная карточка (одна inline-кнопка со словом и переводом)."""
+    """Основной режим тетради: одна карточка слова за раз, без автоматического повтора."""
     nb = nb_user(uid)
     if not (0 <= li < len(nb.get("langs", []))):
         return nb_home_view(uid)
@@ -4156,11 +4013,16 @@ def nb_feed_view(uid, li, mode=None, index=None):
         return text, kb
 
     e = items[index]
-    btn_text = nb_format_card_button_text(e.get("hu") or "", e.get("ru") or "")
-    # Заголовок «📚 Тетрадь Réka · записей: N» добавляется автоматически в nb_show (один раз!)
-    text = _md("Нажми на карточку, чтобы перейти к следующему слову.")
+    lines = [
+        "*" + _md(e.get("hu") or "") + "*",
+        nb_ru_md(e.get("ru") or "") if e.get("ru") else _md("Перевод пока не добавлен."),
+    ]
+    if e.get("note"):
+        lines += ["", "💡 ||" + _md(e["note"]) + "||"]
+    text = "\n".join(lines)
     kb = InlineKeyboardMarkup()
-    kb.row(InlineKeyboardButton(btn_text, callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
+    kb.row(InlineKeyboardButton("Следующее слово →", callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
+    kb.row(InlineKeyboardButton("☰ Меню", callback_data=f"nb:fm:{li}:{mode}:{index}"))
     return text, kb
 
 
@@ -4950,7 +4812,6 @@ def nb_start(uid, chat_id):
     if nb.get("ui") is None:
         nb_ask_lang(uid, chat_id)
         return
-    nb_ensure_reply_kb(chat_id, uid, force=True, open_menu=False)
     if nb["items"]:
         text, kb = nb_home_view(uid)
         nb_show(chat_id, text, kb)
@@ -4989,11 +4850,27 @@ def on_nb(call):
         elif act == "l":
             text, kb = nb_feed_view(uid, int(p[2]), "new", 0)
         elif act == "fd":
-            nb_close_reply_menu(chat, uid)
             text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
         elif act == "fm":
-            nb_ensure_reply_kb(chat, uid, force=True, open_menu=True)
-            text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
+            li, mode, index = int(p[2]), p[3], int(p[4])
+            items = nb_feed_items(nb, nb["langs"][li], mode)
+            e = items[index] if 0 <= index < len(items) else None
+            kb = InlineKeyboardMarkup()
+            if e:
+                kb.row(InlineKeyboardButton("🔊 Послушать", callback_data=f"nb:au:{e['id']}"),
+                       InlineKeyboardButton("📖 Подробнее", callback_data=f"nb:o:{e['id']}:-3:{index}"))
+                if e.get("learned"):
+                    kb.row(InlineKeyboardButton("↩️ Вернуть в тетрадь", callback_data=f"nb:lu:{e['id']}:{index}"))
+                else:
+                    kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{e['id']}:-3:{index}"),
+                           InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
+                                                callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
+            kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
+                   InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
+            kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
+                   InlineKeyboardButton("⬅️ К языкам", callback_data="nb:f"))
+            kb.row(InlineKeyboardButton("✖️ Закрыть меню", callback_data=f"nb:fc:{li}:{mode}:{index}"))
+            text = _md("☰ *Меню карточки*\nВыбери действие или вернись к ленте.")
         elif act == "fc":
             text, kb = nb_feed_view(uid, int(p[2]), p[3], int(p[4]))
         elif act == "fr":
@@ -5416,7 +5293,7 @@ def on_nb(call):
             text = _md("🗑 Удалила.") + "\n\n" + text
         else:
             return
-        nb_show(chat, text, kb)
+        nb_show(chat, text, kb, header=(act not in ("l", "fd", "fc", "fr")))
         if after_voice:                                  # голосовое шлём после правки: иначе оно бы удалилось вместе со старым
             send_speech(chat, after_voice[0], after_voice[1])
     except Exception as e:
@@ -6228,159 +6105,6 @@ def daily_reminders_loop():
         time.sleep(20)
 
 
-def _nb_match_reply_action(text):
-    t = " ".join((text or "").split()).strip()
-    if not t:
-        return None
-    if t == NB_MENU_BTN or t == _tr(NB_MENU_BTN) or t == "☰ Menu":
-        return "open_menu"
-    for ru_label, act in NB_MENU_ACTIONS.items():
-        if t == ru_label or t == _tr(ru_label):
-            return act
-    return None
-
-
-def nb_handle_reply_menu(uid, chat_id, text):
-    """Обрабатывает нажатия кнопок нижней клавиатуры ReplyKeyboardMarkup («☰ Меню» и его пунктов)."""
-    nb = nb_user(uid)
-    _ui.lang = nb.get("ui") or "ru"
-    act = _nb_match_reply_action(text)
-    if not act:
-        return False
-
-    # Сбрасываем режим редактирования текста, если пользователь нажал пункт меню
-    nb["edit"] = None
-
-    if act == "open_menu":
-        nb_ensure_reply_kb(chat_id, uid, force=True, open_menu=True)
-        return True
-
-    if act == "back":
-        nb_close_reply_menu(chat_id, uid, force=True)
-        state = nb.get("feed") or {}
-        lang = state.get("lang")
-        if lang in nb.get("langs", []):
-            li = nb["langs"].index(lang)
-            body, kb = nb_feed_view(uid, li, state.get("mode", "new"), state.get("index", 0))
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    # Для остальных действий закрываем раскрытое подменю и возвращаем компактную кнопку «☰ Меню»
-    nb_close_reply_menu(chat_id, uid, force=True)
-
-    state = nb.get("feed") or {}
-    lang = state.get("lang")
-    if lang not in nb.get("langs", []):
-        act_items = nb_act(nb)
-        langs = [l for l in nb.get("langs", []) if any(nb_lang(e) == l for e in act_items)]
-        lang = langs[0] if langs else (nb["langs"][0] if nb.get("langs") else None)
-    li = nb["langs"].index(lang) if lang in nb.get("langs", []) else -1
-    mode = state.get("mode") if state.get("mode") in ("new", "mix") else "new"
-    index = int(state.get("index", 0))
-    e = nb_current_feed_entry(uid)
-
-    if act == "voice":
-        if e and e.get("hu"):
-            if not send_speech(chat_id, e["hu"], voice_for(nb_lang(e))):
-                _raw_send_message(chat_id, _tr("Не получилось озвучить, попробуй позже"))
-        else:
-            body, kb = nb_home_view(uid)
-            nb_show(chat_id, body, kb)
-        return True
-
-    if act == "details":
-        if e:
-            body, kb = nb_detail_view(uid, e["id"], -3, index)
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act == "learn":
-        if e:
-            e["learned"] = True
-            e.pop("hot", None)
-            e["learned_ts"] = budapest_now().isoformat()
-            save_course()
-        if li >= 0:
-            body, kb = nb_feed_view(uid, li, mode, index)
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act == "unlearn":
-        if e:
-            e.pop("learned", None)
-            e.pop("learned_ts", None)
-            save_course()
-        if li >= 0:
-            body, kb = nb_feed_view(uid, li, mode, index)
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act in ("hot_on", "hot_off"):
-        if e:
-            if act == "hot_off" or e.get("hot"):
-                e.pop("hot", None)
-            else:
-                e["hot"] = True
-            save_course()
-        if li >= 0:
-            body, kb = nb_feed_view(uid, li, mode, index)
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act == "mode":
-        if li >= 0:
-            new_mode = "mix" if mode == "new" else "new"
-            body, kb = nb_feed_view(uid, li, new_mode, 0)
-        else:
-            body, kb = nb_home_view(uid)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act == "test":
-        have = [l for l in nb["langs"] if any(nb_lang(x) == l and x.get("ru") for x in nb_act(nb))]
-        if len(have) > 1 and li < 0:
-            body, kb = nb_test_lang_view(uid)
-        else:
-            target_li = li if li >= 0 else (nb["langs"].index(have[0]) if have else -1)
-            nb["tsel"] = []
-            body, kb = nb_select_view(uid, target_li, -1, 0)
-        nb_show(chat_id, body, kb)
-        return True
-
-    if act == "langs":
-        act_items = nb_act(nb)
-        langs = [l for l in nb["langs"] if any(nb_lang(x) == l for x in act_items)]
-        if len(langs) > 1:
-            kb = InlineKeyboardMarkup()
-            for l in langs:
-                n = len([x for x in act_items if nb_lang(x) == l])
-                kb.row(InlineKeyboardButton(f"{nb_flag(l)} {l} · {n}", callback_data=f"nb:l:{nb['langs'].index(l)}"))
-            kb.row(InlineKeyboardButton("🧪 Тест", callback_data="nb:s:-1:-1"))
-            lb = nb_learned_btn(nb)
-            if lb:
-                kb.row(lb)
-            kb.row(nb_push_btn(nb))
-            kb.row(nb_ui_btn())
-            body = _md("📚 Твоя тетрадь. Выбери язык.")
-            nb_show(chat_id, body, kb)
-        else:
-            body, kb = nb_lang_pick_view()
-            nb_show(chat_id, body, kb, header=False)
-        return True
-
-    return False
-
-
 # обработчик «всё остальное» обязан быть последним: telebot берёт первый подходящий
 @bot.message_handler(func=lambda message: True)
 def handle_all_messages(message):
@@ -6435,14 +6159,12 @@ def handle_all_messages(message):
         go_next(user_id, message.chat.id)
         return
 
-    # --- тетрадь: кнопки нижнего меню или новая запись
+    # --- тетрадь: любой текст это запись
     if NB_ON and "verb" not in data:
         if text.startswith("/"):
             nb_next(user_id, message.chat.id)          # любая старая команда ведёт в тетрадь
         elif nb_user(user_id).get("ui") is None:
             nb_ask_lang(user_id, message.chat.id)          # новый пользователь пишет раньше, чем выбрал язык
-        elif nb_handle_reply_menu(user_id, message.chat.id, text):
-            pass
         elif nb_edit_typed(user_id, message.chat.id, text):
             pass
         elif nb_gram_typed(user_id, message.chat.id, text):
