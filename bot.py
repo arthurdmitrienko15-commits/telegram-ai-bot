@@ -60,7 +60,7 @@ def _nb_redirect(message):
     """В тетради старые команды курса (/today, /test, /drill...) просто открывают тетрадь."""
     try:
         t = (message.text or "").strip()
-        if NB_ON and t.startswith("/") and t.split()[0].split("@")[0] not in ("/start", "/tetrad", "/notebook", "/setreka"):
+        if NB_ON and t.startswith("/") and t.split()[0].split("@")[0] not in ("/start", "/tetrad", "/notebook", "/last", "/setreka"):
             nb_next(message.from_user.id, message.chat.id)
             return True
     except Exception as e:
@@ -3353,7 +3353,7 @@ EN_UI = [
      "Hi! I'm Réka, your smart notebook for languages. Send me any word, phrase, place or song you come across, in any language. I'll translate it and put it on the right shelf. Nothing to study or hand in."),
     ("Секунду…", "One moment…"), ("Не получилось озвучить, попробуй позже", "Couldn't voice it, try later"),
     ("Слово каждый час: включено", "Word every hour: on"), ("Напоминания выключены", "Reminders are off"), ("🌐 На каком языке «{}»?", "🌐 Which language is “{}”?"),
-    ("🕘 Последнее слово", "🕘 Last word"), ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
+    ("🕘 Последнее слово", "🕘 Last word"), ("🎓 «{}» теперь в выученных", "🎓 “{}” is now in learned"), ("Твой ответ: {}. Правильно: {}. Слово осталось в выученных.", "Your answer: {}. Correct: {}. The word stays in learned."), ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
     ("🧪 Проверить выученные · {}", "🧪 Check learned · {}"), ("🗄 Проверенные · {}", "🗄 Checked · {}"),
     ("🗄 Проверенные выученные · слов: {}", "🗄 Checked learned · words: {}"),
     ("🗄 Проверенные выученные · слов: {} · стр. {}/{}", "🗄 Checked learned · words: {} · page {}/{}"),
@@ -4845,7 +4845,8 @@ def nb_lq_answer(uid, ans):
             q["fb"] = f"✅ Верно! «{e['hu']}» ушло в архив."
         else:
             q["bad"].append(e["id"])
-            q["fb"] = f"❌ Правильно: {e['hu']}. Слово осталось в выученных."
+            q["fb"] = (f"Твой ответ: {ans}. Правильно: {e['hu']}. Слово осталось в выученных." if ans
+                       else f"❌ Правильно: {e['hu']}. Слово осталось в выученных.")
     q["i"] += 1
     save_course()
 
@@ -5008,6 +5009,9 @@ def on_nb(call):
                            InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
                                                 callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
             kb.row(InlineKeyboardButton("🕘 Последнее слово", callback_data="nb:last"))
+            lb = nb_learned_btn(nb)
+            if lb:
+                kb.row(lb)
             kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
                    InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
             kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
@@ -5311,6 +5315,7 @@ def on_nb(call):
                     state = nb.get("feed") or {}
                     li_feed = nb.get("langs", []).index(state.get("lang")) if state.get("lang") in nb.get("langs", []) else 0
                     text, kb = nb_feed_view(uid, li_feed, state.get("mode", "new"), int(p[4]) if len(p) > 4 else 0)
+                    text = _md(f"🎓 «{e['hu']}» теперь в выученных") + "\n\n" + text
                 elif act == "lu":
                     text, kb = nb_learned_view(uid, int(p[3]) if len(p) > 3 else 0)
                     if not any(x.get("learned") for x in nb["items"]):
@@ -5509,7 +5514,7 @@ def nb_push(uid, now):
     if not (a <= now.hour <= b) or nb.get("push_h") == key:
         return
     idle = time.time() - nb.get("shown_at", 0)
-    if idle < 300 or ((nb.get("test") or nb.get("gt") or nb.get("edit")) and idle < 1800):     # недоделанный тест старше получаса не считается
+    if idle < 300 or ((nb.get("test") or nb.get("gt") or nb.get("lq") or nb.get("edit")) and idle < 1800):     # недоделанный тест старше получаса не считается
         return
     nb["test"] = None
     nb["gt"] = None
