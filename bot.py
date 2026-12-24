@@ -3353,7 +3353,7 @@ EN_UI = [
      "Hi! I'm Réka, your smart notebook for languages. Send me any word, phrase, place or song you come across, in any language. I'll translate it and put it on the right shelf. Nothing to study or hand in."),
     ("Секунду…", "One moment…"), ("Не получилось озвучить, попробуй позже", "Couldn't voice it, try later"),
     ("Слово каждый час: включено", "Word every hour: on"), ("Напоминания выключены", "Reminders are off"), ("🌐 На каком языке «{}»?", "🌐 Which language is “{}”?"),
-    ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
+    ("🕘 Последнее слово", "🕘 Last word"), ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
     ("🧪 Проверить выученные · {}", "🧪 Check learned · {}"), ("🗄 Проверенные · {}", "🗄 Checked · {}"),
     ("🗄 Проверенные выученные · слов: {}", "🗄 Checked learned · words: {}"),
     ("🗄 Проверенные выученные · слов: {} · стр. {}/{}", "🗄 Checked learned · words: {} · page {}/{}"),
@@ -3915,6 +3915,7 @@ def nb_home_view(uid):
         n = len([e for e in act if nb_lang(e) == l])
         kb.row(InlineKeyboardButton(f"{nb_flag(l)} {l} · {n}", callback_data=f"nb:l:{nb['langs'].index(l)}"))
     kb.row(InlineKeyboardButton("🧪 Тест", callback_data="nb:s:-1:-1"))
+    kb.row(InlineKeyboardButton("🕘 Последнее слово", callback_data="nb:last"))
     lb = nb_learned_btn(nb)
     if lb:
         kb.row(lb)
@@ -4045,6 +4046,14 @@ def nb_feed_view(uid, li, mode=None, index=None):
     kb.row(InlineKeyboardButton("Следующее слово →", callback_data=f"nb:fd:{li}:{mode}:{index + 1}"))
     kb.row(InlineKeyboardButton("☰ Меню", callback_data=f"nb:fm:{li}:{mode}:{index}"))
     return text, kb
+
+
+def nb_last_view(uid):
+    """Самая последняя добавленная запись (номера идут по порядку добавления)."""
+    nb = nb_user(uid)
+    if not nb["items"]:
+        return nb_home_view(uid)
+    return nb_detail_view(uid, max(e["id"] for e in nb["items"]))
 
 
 def nb_learned_view(uid, page=0, archive=False):
@@ -4918,6 +4927,20 @@ def cmd_tetrad(message):
     nb_show(message.chat.id, text, kb)
 
 
+@bot.message_handler(commands=["last"])
+def cmd_last(message):
+    uid = message.from_user.id
+    all_users.add(uid)
+    nb = nb_user(uid)
+    if nb.get("ui") is None and not nb["items"]:
+        nb_start(uid, message.chat.id)
+        return
+    nb["lq"] = nb["edit"] = None
+    nb_sweep(message.chat.id, message.message_id)
+    text, kb = nb_last_view(uid)
+    nb_show(message.chat.id, text, kb)
+
+
 def nb_ask_lang(uid, chat_id):
     """Первое сообщение нового пользователя: выбор языка интерфейса (по-английски)."""
     text, kb = nb_lang_pick_view(True)
@@ -4984,6 +5007,7 @@ def on_nb(call):
                     kb.row(InlineKeyboardButton("🎓 Я выучил", callback_data=f"nb:lm:{e['id']}:-3:{index}"),
                            InlineKeyboardButton("⭐ Убрать из актуальных" if e.get("hot") else "⭐ В актуальные",
                                                 callback_data=f"nb:hot:{e['id']}:f:{li}:{mode}:{index}"))
+            kb.row(InlineKeyboardButton("🕘 Последнее слово", callback_data="nb:last"))
             kb.row(InlineKeyboardButton("🆕 По новизне" + (" ✓" if mode == "new" else ""), callback_data=f"nb:fd:{li}:new:0"),
                    InlineKeyboardButton("🔀 Случайные" + (" ✓" if mode == "mix" else ""), callback_data=f"nb:fd:{li}:mix:0"))
             kb.row(InlineKeyboardButton("🧪 Тест", callback_data=f"nb:s:{li}:-1"),
@@ -5313,6 +5337,8 @@ def on_nb(call):
                 nb["lq"]["fb"] = None
                 save_course()
             text, kb = nb_lq_view(uid)
+        elif act == "last":
+            text, kb = nb_last_view(uid)
         elif act == "ul":
             text, kb = nb_lang_pick_view()
             nb_show(chat, text, kb, header=False)
@@ -6392,8 +6418,8 @@ def handle_all_messages(message):
 try:   # меню команд (кнопка «/» рядом с полем ввода)
     from telebot.types import BotCommand
     if NB_ON:
-        bot.set_my_commands([BotCommand("tetrad", "📚 Notebook")])
-        bot.set_my_commands([BotCommand("tetrad", "📚 Тетрадь")], language_code="ru")
+        bot.set_my_commands([BotCommand("tetrad", "📚 Notebook"), BotCommand("last", "🕘 Last word")])
+        bot.set_my_commands([BotCommand("tetrad", "📚 Тетрадь"), BotCommand("last", "🕘 Последнее слово")], language_code="ru")
     else:
       bot.set_my_commands([
         BotCommand("today", "Глаголы дня"),
