@@ -3353,7 +3353,7 @@ EN_UI = [
      "Hi! I'm Réka, your smart notebook for languages. Send me any word, phrase, place or song you come across, in any language. I'll translate it and put it on the right shelf. Nothing to study or hand in."),
     ("Секунду…", "One moment…"), ("Не получилось озвучить, попробуй позже", "Couldn't voice it, try later"),
     ("Слово каждый час: включено", "Word every hour: on"), ("Напоминания выключены", "Reminders are off"), ("🌐 На каком языке «{}»?", "🌐 Which language is “{}”?"),
-    ("🕘 Последнее слово", "🕘 Last word"), ("🎓 «{}» теперь в выученных", "🎓 “{}” is now in learned"), ("Твой ответ: {}. Правильно: {}. Слово осталось в выученных.", "Your answer: {}. Correct: {}. The word stays in learned."), ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
+    ("🕘 Последнее слово", "🕘 Last word"), ("✏️ Перевод", "✏️ Translation"), ("✏️ Слово", "✏️ Word"), ("🗑 Да, удалить", "🗑 Yes, delete"), ("🗑 Удалить слово «{}»?", "🗑 Delete the word “{}”?"), ("🎓 «{}» теперь в выученных", "🎓 “{}” is now in learned"), ("Твой ответ: {}. Правильно: {}. Слово осталось в выученных.", "Your answer: {}. Correct: {}. The word stays in learned."), ("⬅️ Назад", "⬅️ Back"), ("Сначала отметь слова", "Select some words first"),
     ("🧪 Проверить выученные · {}", "🧪 Check learned · {}"), ("🗄 Проверенные · {}", "🗄 Checked · {}"),
     ("🗄 Проверенные выученные · слов: {}", "🗄 Checked learned · words: {}"),
     ("🗄 Проверенные выученные · слов: {} · стр. {}/{}", "🗄 Checked learned · words: {} · page {}/{}"),
@@ -4056,7 +4056,7 @@ def nb_last_view(uid):
     return nb_detail_view(uid, max(e["id"] for e in nb["items"]))
 
 
-def nb_learned_view(uid, page=0, archive=False):
+def nb_learned_view(uid, page=0, archive=False, delete=False):
     """Папка выученных слов (или архив проверенных): нажал слово, увидел перевод и кнопку «Вернуть в тетрадь»."""
     nb = nb_user(uid)
     items = list(reversed(nb_archived(nb) if archive else nb_waiting(nb)))
@@ -4067,12 +4067,16 @@ def nb_learned_view(uid, page=0, archive=False):
     li, nav_cb = (-4, "ar") if archive else (-2, "lr")
     head = f"{title} · слов: {len(items)}" + (f" · стр. {page + 1}/{pages}" if pages > 1 else "")
     hint = "Нажми слово: перевод и кнопка «↩️ Вернуть в тетрадь»." if chunk else "Пока пусто. Нажми «🎓 Я выучил» у слова, и оно переедет сюда."
+    if delete and chunk:
+        hint = "Нажми слово, чтобы удалить."
     text = _md(head) + "\n" + _md(hint)
     kb = InlineKeyboardMarkup()
     row = []
     for e in chunk:
         label = f"{nb_flag(nb_lang(e))} {e['hu']}"[:40]
-        btn = InlineKeyboardButton(label, callback_data=f"nb:o:{e['id']}:{li}:{page}")
+        if delete:
+            label = f"🗑 {e['hu']}"[:40]
+        btn = InlineKeyboardButton(label, callback_data=f"nb:vy:{e['id']}:{int(archive)}:{page}" if delete else f"nb:o:{e['id']}:{li}:{page}")
         if len(label) <= 18:
             row.append(btn)
             if len(row) == 2:
@@ -4085,6 +4089,8 @@ def nb_learned_view(uid, page=0, archive=False):
             kb.row(btn)
     if row:
         kb.row(*row)
+    if delete and chunk:
+        nav_cb = f"vz:{int(archive)}"
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton("◀️", callback_data=f"nb:{nav_cb}:{page - 1}"))
@@ -4092,6 +4098,11 @@ def nb_learned_view(uid, page=0, archive=False):
         nav.append(InlineKeyboardButton("▶️", callback_data=f"nb:{nav_cb}:{page + 1}"))
     if nav:
         kb.row(*nav)
+    if delete and chunk:
+        kb.row(InlineKeyboardButton("✅ Готово", callback_data=f"nb:{'ar' if archive else 'lr'}:{page}"))
+        return text, kb
+    if chunk:
+        kb.row(InlineKeyboardButton("🗑 Удалить слова", callback_data=f"nb:vz:{int(archive)}:{page}"))
     if archive:
         kb.row(InlineKeyboardButton("⬅️ К выученным", callback_data="nb:lr:0"))
     else:
@@ -4728,7 +4739,9 @@ def nb_edit_typed(uid, chat_id, text):
             e.pop("forms", None)
         e["mv"] = 1                                     # правку пользователя больше не переписываем «уточнением» значений
         save_course()
-    if ed.get("back") == "test" and nb.get("test"):
+    if ed.get("back") == "lq" and nb.get("lq"):
+        body, kb = nb_lq_view(uid)
+    elif ed.get("back") == "test" and nb.get("test"):
         body, kb = nb_test_view(uid)                    # правили прямо из теста: возвращаемся к вопросу
     else:
         body, kb = nb_detail_view(uid, ed["id"], ed.get("li", -1), ed.get("page", 0)) if e else nb_home_view(uid)
@@ -4791,6 +4804,12 @@ def nb_lq_start(uid):
     save_course()
 
 
+def nb_lq_edit_rows(kb, eid):
+    kb.row(InlineKeyboardButton("✏️ Перевод", callback_data=f"nb:qe:{eid}:ru"),
+           InlineKeyboardButton("✏️ Слово", callback_data=f"nb:qe:{eid}:hu"))
+    kb.row(InlineKeyboardButton("🗑 Удалить", callback_data=f"nb:qd:{eid}"))
+
+
 def nb_lq_view(uid):
     nb = nb_user(uid)
     q = nb.get("lq")
@@ -4806,6 +4825,8 @@ def nb_lq_view(uid):
         kb.row(InlineKeyboardButton("🏁 Результат" if last else "➡️ Дальше", callback_data="nb:qn"))
         if not last:
             kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:lr:0"))
+        if any(x["id"] == q.get("last") for x in nb["items"]):
+            nb_lq_edit_rows(kb, q["last"])
         return _md(q["fb"]), kb
     if q["i"] >= len(q["ids"]):
         bad = [e for e in nb["items"] if e["id"] in q["bad"]]
@@ -4821,6 +4842,7 @@ def nb_lq_view(uid):
     lines += [_md(f"Проверка выученных · {q['i'] + 1} из {len(q['ids'])}"), "", _md(e["ru"]), "",
               _md(f"Напиши перевод: {nb_flag(nb_lang(e))} {nb_lang(e)}"), _md("(просто отправь сообщением)")]
     kb.row(InlineKeyboardButton("🤷 Не помню", callback_data="nb:qk"))
+    nb_lq_edit_rows(kb, e["id"])
     kb.row(InlineKeyboardButton("⏹ Закончить", callback_data="nb:lr:0"))
     return "\n".join(lines)[:3500], kb
 
@@ -4833,6 +4855,7 @@ def nb_lq_answer(uid, ans):
         return
     e = next((x for x in nb_waiting(nb) if x["id"] == q["ids"][q["i"]]), None)
     if e:
+        q["last"] = e["id"]
         right = False
         if ans:
             strip = (lambda x: re.sub(r"^(to|a|an|the)\s+", "", _nrm(x))) if nb_lang(e) == "Английский" else _nrm
@@ -4986,7 +5009,7 @@ def on_nb(call):
         act = p[1]
         if act != "ed":
             nb["edit"] = None                              # ушёл с экрана правки: следующий текст снова обычная запись
-        if act not in ("qs", "qk", "qn"):
+        if act not in ("qs", "qk", "qn", "qe", "qc", "qd", "qy"):
             nb["lq"] = None                                # ушёл из проверки выученных
         if act == "f":
             text, kb = nb_home_view(uid)
@@ -5329,6 +5352,41 @@ def on_nb(call):
                         text, kb = nb_home_view(uid)
         elif act == "lr":
             text, kb = nb_learned_view(uid, int(p[2]) if len(p) > 2 else 0)
+        elif act in ("vz", "vy"):                          # удаление из выученных / проверенных
+            if act == "vy":
+                nb["items"] = [e for e in nb["items"] if e["id"] != int(p[2])]
+                save_course()
+                arch, page = bool(int(p[3])), int(p[4])
+            else:
+                arch, page = bool(int(p[2])), int(p[3])
+            text, kb = nb_learned_view(uid, page, archive=arch, delete=True)
+        elif act == "qe":                                  # правка из проверки выученных
+            e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
+            if not e:
+                text, kb = nb_lq_view(uid)
+            else:
+                nb["edit"] = {"id": e["id"], "f": p[3], "li": -2, "page": 0, "back": "lq"}
+                save_course()
+                what = "перевод" if p[3] == "ru" else "слово (как оно должно быть записано)"
+                text = "\n".join([_md(f"✏️ Пришли новый {what}."), "", _md(f"Сейчас: {e[p[3]]}"), "",
+                                   _md("Просто отправь сообщение, и оно заменит старое.")])
+                kb = InlineKeyboardMarkup()
+                kb.row(InlineKeyboardButton("↩️ Отмена", callback_data="nb:qc"))
+        elif act == "qc":
+            text, kb = nb_lq_view(uid)
+        elif act == "qd":
+            e = next((x for x in nb["items"] if x["id"] == int(p[2])), None)
+            if not e:
+                text, kb = nb_lq_view(uid)
+            else:
+                text = _md(f"🗑 Удалить слово «{e['ru'] or e['hu']}»?")
+                kb = InlineKeyboardMarkup()
+                kb.row(InlineKeyboardButton("🗑 Да, удалить", callback_data=f"nb:qy:{e['id']}"),
+                       InlineKeyboardButton("↩️ Отмена", callback_data="nb:qc"))
+        elif act == "qy":
+            nb["items"] = [e for e in nb["items"] if e["id"] != int(p[2])]
+            save_course()
+            text, kb = nb_lq_view(uid)
         elif act == "ar":
             text, kb = nb_learned_view(uid, int(p[2]), archive=True)
         elif act == "qs":
@@ -5452,9 +5510,13 @@ def on_nb(call):
                 nb_test_start(uid, ids)
                 text, kb = nb_test_view(uid)
         elif act == "d":
+            gone = next((e for e in nb["items"] if e["id"] == int(p[2])), None)
             nb["items"] = [e for e in nb["items"] if e["id"] != int(p[2])]
             save_course()
-            text, kb = nb_home_view(uid)
+            if gone and gone.get("learned"):
+                text, kb = nb_learned_view(uid, archive=bool(gone.get("archived")))
+            else:
+                text, kb = nb_home_view(uid)
             text = _md("🗑 Удалила.") + "\n\n" + text
         else:
             return
